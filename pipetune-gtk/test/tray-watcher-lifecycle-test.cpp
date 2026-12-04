@@ -10,6 +10,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -19,6 +20,8 @@
 
 static constexpr char kWatcherName[] = "org.kde.StatusNotifierWatcher";
 static constexpr char kWatcherPath[] = "/StatusNotifierWatcher";
+static constexpr char kItemPath[] = "/StatusNotifierItem";
+static constexpr char kItemInterface[] = "org.kde.StatusNotifierItem";
 static constexpr char kWatcherXml[] = R"XML(
 <node><interface name="org.kde.StatusNotifierWatcher">
   <method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
@@ -114,6 +117,32 @@ static void waitForBusRoundTrip(GApplication *application) {
       &complete);
   waitUntil([&complete]() { return complete; },
             "D-Bus round trip did not complete");
+}
+
+static std::string readTrayProperty(const Watcher &watcher, const char *name) {
+  GAsyncResult *result = nullptr;
+  g_dbus_connection_call(
+      watcher.connection, watcher.registeredItems.back().c_str(), kItemPath,
+      "org.freedesktop.DBus.Properties", "Get",
+      g_variant_new("(ss)", kItemInterface, name), G_VARIANT_TYPE("(v)"),
+      G_DBUS_CALL_FLAGS_NONE, -1, nullptr,
+      [](GObject *, GAsyncResult *reply, gpointer data) {
+        *static_cast<GAsyncResult **>(data) = G_ASYNC_RESULT(g_object_ref(reply));
+      },
+      &result);
+  while (result == nullptr) {
+    g_main_context_iteration(nullptr, TRUE);
+  }
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(GVariant) reply =
+      g_dbus_connection_call_finish(watcher.connection, result, &error);
+  g_object_unref(result);
+  if (reply == nullptr) {
+    throw std::runtime_error(error->message);
+  }
+  g_autoptr(GVariant) value = nullptr;
+  g_variant_get(reply, "(v)", &value);
+  return g_variant_get_string(value, nullptr);
 }
 
 static std::unique_ptr<Watcher> createWatcher(const char *address,
@@ -286,6 +315,9 @@ int main(int argc, char **argv) {
   auto *backend = static_cast<pipetune_gtk::TrayBackendState *>(nullptr);
   auto first = std::unique_ptr<Watcher>{};
   auto second = std::unique_ptr<Watcher>{};
+  using Signals = std::multiset<std::string>;
+  auto received = Signals{};
+  guint subscription = 0;
   auto failure = std::string{};
   try {
     backend = pipetune_gtk::createTrayBackend({
@@ -316,15 +348,67 @@ int main(int argc, char **argv) {
     require(first->registeredItems.size() == 1,
             "Late watcher must register one tray item");
 
+    subscription = g_dbus_connection_signal_subscribe(
+        first->connection, first->registeredItems.back().c_str(), kItemInterface,
+        nullptr, kItemPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+        [](GDBusConnection *, const char *, const char *, const char *,
+           const char *name, GVariant *parameters, gpointer data) {
+          auto &signals = *static_cast<Signals *>(data);
+          if (std::string_view(name) == "NewStatus") {
+            const char *status = nullptr;
+            g_variant_get(parameters, "(&s)", &status);
+            signals.emplace(std::string(name) + " " + status);
+          } else {
+            signals.emplace(name);
+          }
+        },
+        &received, nullptr);
+    require(readTrayProperty(*first, "Title") == "PipeTune",
+            "The registering host must be able to read the title");
+    using Icon = pipetune_gtk::TrayIconState;
+    using Color = pipetune_gtk::TrayIconColorMode;
+    const auto update = [&](Icon icon, Color color, const char *description) {
+      received.clear();
+      pipetune_gtk::updateTrayBackend(backend, icon, color, description);
+      // The item sends its property reply after any signals from the update.
+      require(readTrayProperty(*first, "IconAccessibleDesc") == description,
+              "The host did not receive the current icon description");
+      return received;
+    };
+    require(update(Icon::active, Color::grayscale, "PipeTune").empty(),
+            "An unchanged tray presentation emitted notifications");
+    require(update(Icon::active, Color::color, "PipeTune") == Signals{"NewIcon"},
+            "Changing only the active artwork must notify only the normal icon");
+    require(update(Icon::active, Color::color, "Preset B") ==
+                Signals{"NewIcon", "NewAttentionIcon"},
+            "Changing the preset description must notify both icon descriptions");
+    require(update(Icon::attention, Color::color, "Preset B") ==
+                Signals{"NewAttentionIcon", "NewStatus NeedsAttention"},
+            "Entering attention must publish the attention icon and status");
+    require(update(Icon::disconnected, Color::color, "Preset B").empty(),
+            "Equivalent attention states must not notify the host");
+    require(update(Icon::disconnected, Color::grayscale, "Preset B") ==
+                Signals{"NewIcon", "NewAttentionIcon"},
+            "Changing artwork with an attention icon must notify both icons");
+    require(update(Icon::active, Color::grayscale, "Preset B") ==
+                Signals{"NewAttentionIcon", "NewStatus Active"},
+            "Recovery must clear the attention icon and publish Active");
+
     changeName(*first, false);
     waitUntil([&availability]() { return availability == State::unavailable; },
               "Watcher loss did not invalidate the tray");
+    pipetune_gtk::updateTrayBackend(backend, Icon::disconnected, Color::color,
+                                    "Disconnected");
     second = createWatcher(g_test_dbus_get_bus_address(bus), true);
     changeName(*second, true);
     waitUntil([&availability]() { return availability == State::available; },
               "Restarted watcher did not recover the tray");
     require(second->registeredItems.size() == 1,
             "Restarted watcher must register one tray item");
+    require(readTrayProperty(*second, "Status") == "NeedsAttention" &&
+                readTrayProperty(*second, "AttentionIconName") == "pipetune" &&
+                readTrayProperty(*second, "AttentionAccessibleDesc") == "Disconnected",
+            "The new host must see changes made while the watcher was absent");
 
     for (const auto propertiesChanged : {false, true}) {
       setHost(*second, false, propertiesChanged);
@@ -376,6 +460,9 @@ int main(int argc, char **argv) {
     failure = exception.what();
   }
   pipetune_gtk::destroyTrayBackend(backend);
+  if (subscription != 0) {
+    g_dbus_connection_signal_unsubscribe(first->connection, subscription);
+  }
   destroyWatcher(first);
   destroyWatcher(second);
   g_object_unref(application);
