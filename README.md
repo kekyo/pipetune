@@ -746,3 +746,52 @@ Packages also include FFmpeg audio libraries built as LGPL-2.1-or-later shared
 libraries. Their license, corresponding source, build configuration, and
 replacement instructions are installed under `share/doc/pipetune/ffmpeg`.
 See [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html).
+
+---
+
+## History
+
+- 2.18.1
+  - Added experimental [remote DSP editing](#editing-dsp-from-another-device-experimental). Pair another device on the same LAN using a QR code or URL to adjust effects during playback. Edits leave the saved preset unchanged.
+  - Included sample MPD and upmpdcli configurations for experimental [network playback](#playing-music-from-another-device-experimental). PipeTune processes music selected with an OpenHome or UPnP AV controller.
+  - Updated to EffeTune 2.18.1. Presets with [Live Audio Send or Receive](./docs/en/details.md#presets-with-live-audio-send-or-receive) apply the surrounding effects to local audio without sending or receiving audio over the network.
+  - Room EQ and Crosstalk Cancellation now require measurements taken with effects bypassed.
+- 2.17.0
+  - In [multiple mode](#multiple-mode), OS volume and mute now apply to all channels after mixing Processed and Direct audio. Switching back to single mode restores each device's previous volume and mute settings.
+  - Existing SFZ instruments continue to work with SoundFont Note Player, formerly SFZ Note Player. PipeTune now reports an error if the complete instrument exceeds the configured memory limit.
+- 2.16.0
+  - Added support for Rhythm Analyzer presets saved with the `band` or `drums` display mode in EffeTune 2.16.0.
+  - Room EQ and Crosstalk Cancellation now keep the active correction when an updated measurement file exceeds 64 MiB.
+- 2.15.0
+  - Added `PipeTune Direct Output` in multiple mode. This multichannel input bypasses the DSP and can play alongside audio processed by the preset.
+  - Added a [device configuration dialog](#device-configuration-dialog) to apply device, profile, and channel changes together. New [level meters](#level-meters) show per-channel peaks after DSP processing and after mixing.
+  - SFZ Note Player now uses the `Classic` or `Event` note detection mode saved in EffeTune.
+- 2.14.0
+  - Added support for ARIA bank definitions and generated waveforms in SFZ Note Player. Sample Shift selects a different sample in semitone steps while keeping the output pitch unchanged.
+- 2.13.0
+  - Added multiple mode. You can [assign up to 16 output channels across several devices](#choosing-audio-outputs) from the settings window or the command line.
+  - SFZ Note Player, IR Reverb, and Room EQ can now load [instruments, impulse responses, and measurements](./docs/en/details.md#external-assets) registered in the EffeTune desktop app.
+  - Raised the minimum PipeWire version to 1.0.5 and discontinued Debian bookworm packages.
+- 2.12.0
+  - Added support for Tonal Balance EQ and Rhythm Analyzer. Rhythm Analyzer can play a metronome click in time with the detected beat.
+  - Fixed the preset list so it shows the selected preset when you reopen the settings window.
+- 2.11.0
+  - Added support for Attack Tonal Balance, Bass Extender, and both IIR and linear-phase [Bass Management](./docs/en/details.md#bass-management) presets.
+  - The Processing page now shows whether each effect in the loaded preset is Enabled, Off, or Ignored.
+- 2.10.0
+  - Added support for Spatial Mapper and TV Audio Simulator. Spatial Mapper uses the channel routing saved in the preset.
+- 2.9.0
+  - Fixed FIR Crossover to follow the preset's channel selection. A selected stereo pair passes through unchanged with no added delay.
+  - Restored the tray icon after desktop panel restarts. If the tray disappears entirely, PipeTune opens the settings window.
+- 2.8.0
+  - Added [Crosstalk Cancellation](./docs/en/details.md#crosstalk-cancellation) for stereo speakers. PipeTune automatically reloads the measurements when you update them in EffeTune.
+- 2.7.0
+  - Added support for FIR Crossover, 5Band FIR PEQ, Group Delay EQ, and Group Delay PEQ. PipeTune generates their filters from the preset settings and the active sample rate.
+  - Raised the channel limit from 8 to 16 when running PipeTune directly from the command line.
+- 2.6.0
+  - Added support for MD Simulator and the left/right balance control in Phase Select EQ.
+- 2.5.0
+  - Added an option to [suspend DSP during silence](#suspending-dsp-during-silence). The delay before suspension allows effect tails to play out. Processing resumes as soon as audio returns.
+  - Added support for nine new EffeTune effects, including Chorus, Phaser, and Pitch Shifter HQ. PipeTune now reports processing latency to PipeWire.
+- 2.4.0
+  - Initial release for Linux desktops. Apply EffeTune presets to PipeWire audio from the GTK tray app or the command line. PipeTune automatically reloads the active preset when it changes.
