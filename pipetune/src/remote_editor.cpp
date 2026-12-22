@@ -95,7 +95,7 @@ static std::string state(const RemoteEditor &editor, const std::string &seq, boo
 std::string RemoteEditor::refresh() {
   auto next = read();
   if (next.recipe == previous.recipe && next.bypass == previous.bypass) return {};
-  auto value = next.recipe == previous.recipe ? chain : next.recipe ? shortPipeline(*next.recipe) : "[]";
+  auto value = next.recipe == previous.recipe ? chain : next.recipe ? remotePipeline(*next.recipe) : "[]";
   const auto changed = next.bypass != previous.bypass || !equalJson(chain, value);
   previous = std::move(next);
   chain = std::move(value);
@@ -117,7 +117,7 @@ static cardio::promise<std::map<std::string, std::string>> availablePresets(card
         const auto bytes = std::move(co_await readAssetFile(item.path, 8 * 1024 * 1024, cancellation));
         contents.assign(bytes.begin(), bytes.end());
       }
-      auto pipeline = shortPipeline(contents);
+      auto pipeline = remotePipeline(contents);
       const auto doc = parse(pipeline);
       validateChain(yyjson_doc_get_root(doc.get()));
       presets.insert_or_assign(item.name, std::move(pipeline));
@@ -160,6 +160,7 @@ cardio::promise<RemoteReply> RemoteEditor::request(std::string message, cardio::
           const auto values = parse(pipeline);
           validateChain(yyjson_doc_get_root(values.get()));
         }
+        if (previous.recipe) pipeline = restoreHostedPlugins(*previous.recipe, std::move(pipeline));
         recipe = std::make_shared<const std::string>(std::move(pipeline));
       }
       const auto error = std::move(co_await apply(std::move(recipe), bypass, cancellation));

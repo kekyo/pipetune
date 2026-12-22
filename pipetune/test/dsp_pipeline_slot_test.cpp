@@ -5,6 +5,7 @@
  */
 #include "dsp_pipeline_edit.h"
 #include "preparation_dispatcher.h"
+#include "remote_editor.h"
 #include "dsp_idle_runtime_state.h"
 
 #include "pipetune/dsp_backend.h"
@@ -485,6 +486,116 @@ static bool testRouteEdits(const std::filesystem::path &directory) {
     }
   }
   return check(changed && peaks == 1, "reordering must change clipping and deliver the pending impulse once");
+}
+
+static bool testMixedRemoteEdits(const std::filesystem::path &directory) {
+  const auto path = directory / "mixed.effetune_preset";
+  std::ofstream(path) << R"({"pipeline":[
+    {"name":"Volume","parameters":{"vl":0}},
+    {"name":"VST 3","channel":"1516","parameters":{"kd":"fx","st":"body-vst"}},
+    {"nm":"Audio Unit","kd":"inst","st":"body-au"},
+    {"nm":"Volume","vl":0},{"nm":"Polarity Inversion"},{"nm":"MD Simulator","ob":1}
+  ]})";
+  auto loaded = pipetune::loadDspPipeline(path, {48000, 2, 32, true});
+  if (!check(loaded.pipeline && loaded.pipeline->maxChannels() == 2 &&
+             loaded.pipeline->activePluginCount() == 4 && loaded.warnings.size() == 2 &&
+             loaded.warnings[0].nodeIndex == 1 && loaded.warnings[1].nodeIndex == 2,
+             "external plug-ins must warn without reserving channels")) return false;
+  auto slot = pipetune::DspPipelineSlot(std::move(loaded.pipeline));
+  auto editor = pipetune::RemoteEditor{
+    [&] { return pipetune::RemotePipelineSnapshot{slot.recipe(), false}; },
+    [&](std::shared_ptr<const std::string> recipe, std::optional<bool>, cardio::cancellation)
+        -> cardio::promise<std::string> {
+      if (slot.updateParameters(recipe)) co_return std::string{};
+      auto edit = pipetune::DspPipelineEdit(slot);
+      if (co_await edit.prepare(recipe, {}, {}) && edit.commit(slot, {}, {})) co_return std::string{};
+      co_return "edit rejected";
+    }};
+  if (!check(editor.refresh().find("body-") == std::string::npos, "state must omit native plug-in data")) return false;
+  for (const auto index : {0, 1}) {
+    const auto reply = pipetune::runPreparation<pipetune::RemoteReply>([&] {
+      return editor.request(std::string(R"({"seq":1,"op":"params","index":)") +
+          std::to_string(index) + R"(,"params":{"vl":-6}})", {});
+    });
+    if (!check(reply.ack.find(R"("ok":true)") != std::string::npos &&
+               slot.recipe()->find("body-vst") != std::string::npos && slot.recipe()->find("body-au") != std::string::npos,
+               "visible stage indices must preserve both local plug-in states")) return false;
+    auto pcm = std::array<float, 64>{};
+    for (auto block = 0; block < 100; ++block) {
+      pcm.fill(0.5F);
+      if (slot.process(pcm, 2, 32, block / 1500.0) != pipetune::ProcessStatus::ok) return false;
+    }
+    if (!check(approximately(pcm.back(), -0.5F * std::pow(10.0F, -6.0F * (index + 1) / 20)),
+               "both sides of an omitted plug-in must apply their own gain and retain polarity")) return false;
+  }
+  const auto mode = pipetune::runPreparation<pipetune::RemoteReply>([&] {
+    return editor.request(R"json({"seq":2,"op":"params","index":3,"params":{"md":"LP2 (132 kbps)"}})json", {});
+  });
+  return check(mode.ack.find(R"("ok":true)") != std::string::npos,
+               "an external plug-in must not force an engine replacement on a mode edit");
+}
+
+static bool testLiveLatencyChanges(const std::filesystem::path &directory) {
+  const auto path = directory / "retime.effetune_preset";
+  const auto recipe = [](std::string_view mode) {
+    const auto effect = mode == "on" || mode == "off" ?
+        std::string(R"({"nm":"Just Intonation","en":)") + (mode == "on" ? "true}" : "false}") :
+        std::string(R"({"nm":"MD Simulator","mx":0,"md":")") + std::string(mode) +
+            R"("},{"nm":"Just Intonation","ch":"All"})";
+    return "[" + effect + R"(,{"nm":"Delay","ch":"34","ds":20,"mx":100,"fb":0,"dp":0,"hd":20000,"ld":20}])";
+  };
+  const auto load = [&](const std::string &json) {
+    std::ofstream(path) << json;
+    return pipetune::loadDspPipeline(path, {48000, 4, 128}).pipeline;
+  };
+  using Mode = std::pair<std::string_view, unsigned>;
+  for (const auto &modes : {std::vector<Mode>{{"SP (292 kbps)", 3026}, {"LP2 (132 kbps)", 3154},
+                                {"LP4 (66 kbps)", 3154}, {"SP (292 kbps)", 3026}},
+                            std::vector<Mode>{{"off", 0}, {"on", 5963}, {"off", 0}, {"on", 5963}}}) {
+    auto initial = load(recipe(modes.front().first));
+    if (!check(initial && initial->latencyFrames() == modes.front().second &&
+                   initial->activePluginCount() == (modes.front().first == "off" ? 1u : 2u),
+               "initial DSP latency and enabled count")) return false;
+    auto slot = pipetune::DspPipelineSlot(std::move(initial));
+    auto at = 0u;
+    for (auto step = 1u; step < modes.size(); ++step) {
+      const auto [mode, latency] = modes[step];
+      const auto next = std::make_shared<const std::string>(recipe(mode));
+      auto fresh = load(*next);
+      if (!check(fresh && fresh->latencyFrames() == latency, "latency of a freshly loaded mode")) return false;
+      for (auto start = 0u; start < 8192; start += 128) {
+        if (start == 128) {
+          auto edit = pipetune::DspPipelineEdit(slot);
+          if (!pipetune::runPreparation<bool>([&] { return edit.prepare(next, {}, {}); }) ||
+              !edit.commit(slot, {}, {})) slot.replace(load(*next));
+          if (!check(slot.activeLatencyFrames() == latency && slot.activePluginCount() == fresh->activePluginCount(),
+                     "a live mode change must publish its latency and enabled count")) return false;
+        }
+        // The third channel has an impulse in flight at the edit. Its 20 ms
+        // delay places it beyond the transition fade even with no compensation.
+        // The first and fourth get simultaneous impulses after the transition.
+        auto pcm = std::array<float, 512>{};
+        if (start == 0) pcm[256] = 1;
+        if (start == 1024) pcm[0] = pcm[384] = 0.5F;
+        auto reference = pcm;
+        if (!check(slot.process(pcm, 4, 128, at / 48000.0) == pipetune::ProcessStatus::ok &&
+                   fresh->process(reference, 4, 128, start / 48000.0) == pipetune::ProcessStatus::ok,
+                   "render live and freshly loaded latency paths")) return false;
+        for (auto i = 0u; i < 128; ++i) {
+          if (!approximately(pcm[256 + i], start + i == 960 + latency ? 1.0F : 0.0F)) {
+            std::cerr << mode << " frame " << start + i << " pending impulse " << pcm[256 + i]
+                      << " fresh " << reference[256 + i] << " due " << 960 + latency << '\n';
+            return false;
+          }
+          if (!check(approximately(pcm[i], reference[i]) && approximately(pcm[384 + i], reference[384 + i]) &&
+                     approximately(pcm[i], start + i == 1024 + latency ? 0.5F : 0.0F),
+                     "live processing and compensated channels must align with a fresh pipeline")) return false;
+        }
+        at += 128;
+      }
+    }
+  }
+  return true;
 }
 
 static bool testEditPreservesReverbTail(const std::filesystem::path &directory) {
@@ -1102,7 +1213,8 @@ int main() {
   const auto dcOffset = writeDcOffsetPreset(directory);
   const auto delay = writeDelayPreset(directory);
   const auto tubeSimulator = writeTubeSimulatorPreset(directory);
-  const auto passed = testRouteEdits(directory) && testEditPreservesReverbTail(directory) && testMatrixResetRoutes(directory) && testMatrixIdleResume(directory) &&
+  const auto passed = testMixedRemoteEdits(directory) && testLiveLatencyChanges(directory) && testRouteEdits(directory) &&
+                      testEditPreservesReverbTail(directory) && testMatrixResetRoutes(directory) && testMatrixIdleResume(directory) &&
                       testMeasurementIdlePolicy(directory) && testBassManagementIdlePolicy(directory) && testAttackBassIdlePolicy(directory) && testTvIdlePolicy(directory) && testReplacementChangesPcm(positive, negative) &&
                       testBypassDoesNotReportDspWork() &&
                       testActivePipelineLatencyTracksReplacement(

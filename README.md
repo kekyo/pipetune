@@ -30,7 +30,12 @@ you can then immediately apply them in PipeTune to apply effects to all Linux so
 - You can load EffeTune preset files to apply a DSP pipeline to the audio output of the entire Linux system.
 - Loads standard and legacy EffeTune preset files with the `.effetune_preset` extension
   and applies the DSP pipeline to desktop audio.
-- Uses the native EffeTune 2.20.0 DSP engine, including the master gain saved by 15Band PEQ.
+- Uses the native EffeTune 2.21.0 DSP engine, including the master gain saved by 15Band PEQ.
+- [Just Intonation](docs/en/details.md#just-intonation) adjusts chords toward pure intervals in the key of the song.
+  It works at DSP rates of 48 and 96 kHz and adds about 124 ms of latency.
+- Changing the recording mode in [MD Simulator](docs/en/details.md#md-simulator) during playback also adjusts the timing of the other channels.
+- [Presets with VST 3 or Audio Unit plug-ins](docs/en/details.md#presets-with-vst-3-or-audio-unit-plug-ins) skip the external plug-ins.
+  You can play and remotely edit the supported effects on either side.
 - Headphone EQ corrects headphone frequency response using the measurement and target curves saved in the preset.
 - Distortion Correction applies the speaker distortion correction measured in EffeTune to each selected channel.
 - Presets containing Live Audio Send or Receive apply the effects on either side of the markers to local PipeWire audio.

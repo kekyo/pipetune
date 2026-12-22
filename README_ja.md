@@ -27,7 +27,12 @@ EffeTune上で、環境音を構成してプリセットとして保存すれば
   DSPパイプラインを適用できます。
 - `.effetune_preset`拡張子の標準形式および旧形式のEffeTuneプリセットファイルを
   読み込み、DSPパイプラインをデスクトップ音声へ適用します。
-- EffeTune 2.20.0のネイティブDSPエンジンを使い、15Band PEQのマスターゲインも反映します。
+- EffeTune 2.21.0のネイティブDSPエンジンを使い、15Band PEQのマスターゲインも反映します。
+- [Just Intonation](docs/ja/details.md#just-intonation)は、曲の調に合わせて和音の音程を純正律に近づけます。
+  DSPのサンプリング周波数が48 kHzまたは96 kHzのときに使えます。処理による遅延は約124ミリ秒です。
+- [MD Simulator](docs/ja/details.md#md-simulator)の録音モードを再生中に変更すると、ほかのチャンネルとのタイミングも調整します。
+- [VST 3とAudio Unitを含むプリセット](docs/ja/details.md#vst-3とaudio-unitを含むプリセット)では、外部プラグインを省き、
+  その前後にある対応エフェクトを再生、リモート編集できます。
 - Headphone EQは、プリセットに保存した測定カーブと目標カーブを使ってヘッドホンの周波数特性を補正します。
 - Distortion Correctionは、EffeTuneで測定したスピーカーの歪みをチャンネルごとに補正します。
 - Live Audio Send／Receiveを含むプリセットでも、前後のエフェクトをPipeWireの音声に適用できます。

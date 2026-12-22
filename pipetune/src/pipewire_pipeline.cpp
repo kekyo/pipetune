@@ -8,6 +8,7 @@
 #include "active_preset_file_monitor.h"
 #include "audio_bridge.h"
 #include "dsp_backend_runtime.h"
+#include "dsp_catalog.h"
 #include "dsp_idle_runtime_state.h"
 #include "dsp_pipeline_slot.h"
 #include "dsp_pipeline_edit.h"
@@ -1012,7 +1013,7 @@ static cardio::promise<PipelineLoadResult> prepareMainLoopReplacementAsync(
 // PipeWire's main loop has no cardio dispatcher. Capture the recipe on a
 // temporary GIO dispatcher, release the mutation mutex for preparation, and
 // restore the caller's lock before validating or publishing the candidate.
-static PipelineLoadResult prepareMainLoopReplacement(PipeWireRuntime &runtime,
+static std::string replacePipelineAtRate(PipeWireRuntime &runtime,
     PipelineBuildOptions options, std::unique_lock<std::mutex> &pipelineLock) {
   const auto ticket = runtime.preparationGeneration.begin();
   auto cancellation = cardio::cancellation{};
@@ -1029,11 +1030,41 @@ static PipelineLoadResult prepareMainLoopReplacement(PipeWireRuntime &runtime,
   } catch (const std::exception &error) { loaded.error = error.what(); }
   pipelineLock.lock();
   runtime.preparationGeneration.finish(ticket);
-  if (!runtime.preparationGeneration.current(ticket)) {
-    loaded.pipeline.reset();
-    loaded.error = "pipeline preparation was superseded or canceled";
+  if (!runtime.preparationGeneration.current(ticket))
+    return "pipeline preparation was superseded or canceled";
+  if (!loaded.pipeline) return loaded.error;
+
+  // A rate-dependent effect can be the only user of a higher stereo pair.
+  // Keep the device layout, but replace both converters and the internal ring
+  // between callbacks when the inferred DSP layout changes.
+  const auto resize = options.inferChannelsFromPreset &&
+      (loaded.pipeline->maxChannels() != runtime.audioBuffers->channels ||
+       loaded.pipeline->outputChannelCount() != runtime.audioBuffers->outputChannels);
+  if (resize) {
+    auto buffers = std::unique_ptr<PipeWireAudioBuffers>{};
+    try {
+      buffers = std::make_unique<PipeWireAudioBuffers>(loaded.pipeline->maxChannels(),
+          loaded.pipeline->outputChannelCount(), runtime.options.ringCapacityFrames, options.maxFrames);
+    } catch (const std::exception &error) { return error.what(); }
+    if (runtime.inputStream && pw_stream_set_active(runtime.inputStream, false) < 0)
+      return "cannot pause PipeWire input for a new DSP layout";
+    if (runtime.outputStream && pw_stream_set_active(runtime.outputStream, false) < 0) {
+      if (runtime.inputStream) static_cast<void>(pw_stream_set_active(runtime.inputStream, true));
+      return "cannot pause PipeWire output for a new DSP layout";
+    }
+    runtime.rateBridgeReady.store(false, std::memory_order_release);
+    runtime.retiredOverrunFrames += runtime.audioBuffers->ring.overrunFrames();
+    runtime.retiredUnderrunFrames += runtime.audioBuffers->ring.underrunFrames();
+    runtime.audioBuffers = std::move(buffers);
+    clearOutputPeaks(runtime.outputPeakTelemetry);
   }
-  return loaded;
+  runtime.pipeline.replace(std::move(loaded.pipeline));
+  if (resize) {
+    for (auto *stream : {runtime.outputStream, runtime.inputStream})
+      if (stream && pw_stream_set_active(stream, true) < 0)
+        failRuntime(runtime, "cannot resume PipeWire after a DSP layout change");
+  }
+  return {};
 }
 
 static bool applyNegotiatedStreamRate(PipeWireRuntime &runtime, bool input,
@@ -1076,23 +1107,22 @@ static bool applyNegotiatedStreamRate(PipeWireRuntime &runtime, bool input,
       auto lock = std::scoped_lock(runtime.rateStateMutex);
       runtime.rateTransitioning = true;
     }
-    auto rebuilt = prepareMainLoopReplacement(runtime,
+    const auto error = replacePipelineAtRate(runtime,
         {.sampleRate = static_cast<float>(bridgeRates.dspSampleRate),
          .maxChannels = runtime.options.channelCount,
          .maxFrames = runtime.options.maxFrames,
          .inferChannelsFromPreset = runtime.options.inferChannelsFromPreset}, pipelineLock);
-    if (rebuilt.pipeline == nullptr) {
+    if (!error.empty()) {
       if (runtime.completed) return false;
       {
         auto lock = std::scoped_lock(runtime.rateStateMutex);
-        runtime.rateError = rebuilt.error;
+        runtime.rateError = error;
       }
-      completePendingRateRequest(runtime, rebuilt.error);
+      completePendingRateRequest(runtime, error);
       // A negotiated graph rate can still be bridged to the retained DSP rate.
       // An unavailable source must not destroy the working pipeline.
       bridgeRates.dspSampleRate = currentRate;
     } else {
-      runtime.pipeline.replace(std::move(rebuilt.pipeline));
       runtime.pipeWireDspLatencyFrames.store(
           runtime.pipeline.activeLatencyFrames(), std::memory_order_release);
       runtime.dspIdleState.replaceActivity(
@@ -3090,7 +3120,7 @@ static cardio::promise<PresetActivationResult> activatePreset(
 
   if (recipe) {
     for (const auto &warning : loaded.warnings)
-      if (warning.state == PresetEntryState::ignored)
+      if (warning.state == PresetEntryState::ignored && !canRetainBypassedEffect(warning.pluginName))
         co_return PresetActivationResult{{}, warning.pluginName + ": " + warning.reason, false};
   }
   auto warnings = std::vector<ControlWarning>{};
@@ -3731,25 +3761,24 @@ static void rateChangeRequested(void *data, std::uint64_t) {
       std::unique_lock<std::mutex>(runtime.pipelineMutationMutex);
   if (requested.mode == SampleRateMode::fixed &&
       requested.fixedRate != currentRate) {
-    auto rebuilt = prepareMainLoopReplacement(runtime,
+    const auto error = replacePipelineAtRate(runtime,
         {.sampleRate = static_cast<float>(requested.fixedRate),
          .maxChannels = runtime.options.channelCount,
          .maxFrames = runtime.options.maxFrames,
          .inferChannelsFromPreset = runtime.options.inferChannelsFromPreset}, pipelineLock);
-    if (rebuilt.pipeline == nullptr) {
+    if (!error.empty()) {
       {
         auto lock = std::scoped_lock(runtime.rateStateMutex);
         runtime.configuredRatePolicy = previous;
         runtime.rateTransitioning = false;
-        runtime.rateError = rebuilt.error;
+        runtime.rateError = error;
       }
       runtime.configurationRevision.fetch_add(1,
                                               std::memory_order_release);
-      completePendingRateRequest(runtime, rebuilt.error);
+      completePendingRateRequest(runtime, error);
       requestControlStatusUpdate(runtime);
       return;
     }
-    runtime.pipeline.replace(std::move(rebuilt.pipeline));
     refreshPipeWireDspLatency(runtime);
     runtime.dspIdleState.replaceActivity(
         runtime.processingMode == ProcessingMode::preset
