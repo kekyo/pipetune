@@ -144,7 +144,7 @@ static void testMatrixReset(const pipetune::DspBackendApi &api) {
 
 int main(int argc, char **argv) {
   if (argc != 2) return 2;
-  check(pipetune::effetuneVersion() == "2.21.0", "the embedded app version must be 2.21.0");
+  check(pipetune::effetuneVersion() == "2.22.0", "the embedded app version must be 2.22.0");
   check(pipetune::generatedDspCatalog().size() == 118, "the app catalog must contain 118 DSPs");
   const auto *tuning = pipetune::findDspByDisplayName("Just Intonation");
   if (check(tuning && tuning->typeName == "JustIntonationPlugin", "Just Intonation must be registered")) {
