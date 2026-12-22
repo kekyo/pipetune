@@ -57,7 +57,7 @@ struct SfzEventInstance {
 
 // Event detection suppresses note starts in its first analysis frame. Seed that
 // frame with silence so the first input after preparation or reset is admitted.
-static et_status primeSfzEvent(const DspBackendApi &api, et_engine engine,
+static et_status primeSfzEvent(const pipetune_live_api &api, pipetune_engine *engine,
     SfzEventInstance &sfz, float sampleRate, std::uint32_t maxFrames) noexcept {
   auto *silence = api.arenaCombinedPtr(engine);
   if (silence == nullptr) return ET_ERR_STATE;
@@ -111,7 +111,7 @@ struct DspPipeline::Impl {
   unsigned writer = 2, reader = 0;
   std::uint64_t editRevision = 0;
   std::shared_ptr<const DspBackend> backend;
-  et_engine engine = 0;
+  pipetune_engine *engine = nullptr;
   bool bypass = false;
   float sampleRate = 0.0F;
   std::uint32_t maxChannels = 0;
@@ -128,8 +128,8 @@ struct DspPipeline::Impl {
   std::vector<SfzEventInstance> sfzEventInstances;
 
   ~Impl() {
-    if (engine != 0 && backend != nullptr) {
-      dspBackendApi(*backend).engineDestroy(engine);
+    if (engine != nullptr && backend != nullptr) {
+      dspBackendApi(*backend).live->engineDestroy(engine);
     }
   }
 };
@@ -655,7 +655,7 @@ ProcessStatus DspPipeline::process(std::span<float> planarSamples, std::uint32_t
   if (implementation_->bypass) {
     return ProcessStatus::ok;
   }
-  const auto &api = dspBackendApi(*implementation_->backend);
+  const auto &api = *dspBackendApi(*implementation_->backend).live;
   auto &impl = *implementation_;
   if (impl.mailbox.load(std::memory_order_acquire) & Impl::dirty) {
     impl.reader = impl.mailbox.exchange(impl.reader, std::memory_order_acq_rel) & ~Impl::dirty;
@@ -689,7 +689,7 @@ ProcessStatus DspPipeline::reset() noexcept {
   if (implementation_->bypass) {
     return ProcessStatus::ok;
   }
-  const auto &api = dspBackendApi(*implementation_->backend);
+  const auto &api = *dspBackendApi(*implementation_->backend).live;
   if (api.engineReset(implementation_->engine) != ET_OK) return ProcessStatus::dspError;
   for (auto &sfz : implementation_->sfzEventInstances)
     if (primeSfzEvent(api, implementation_->engine, sfz,
@@ -853,9 +853,10 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
   auto measurementStore = MeasurementStore{context.measurementDirectory, {}};
   implementation->presetRecipe = std::move(presetRecipe);
   implementation->backend = std::move(backend);
-  const auto &api = dspBackendApi(*implementation->backend);
+  const auto &backendApi = dspBackendApi(*implementation->backend);
+  const auto &api = *backendApi.live;
   implementation->engine = api.engineCreate();
-  if (implementation->engine == 0) {
+  if (implementation->engine == nullptr) {
     co_return fail("cannot create EffeTune DSP engine");
   }
   const auto prepareStatus =
@@ -863,12 +864,11 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
                         options.maxChannels, options.maxFrames, 0);
   if (prepareStatus != ET_OK) {
     co_return fail("cannot prepare EffeTune DSP engine (status " +
-                     std::to_string(prepareStatus) + ", handle " +
-                     std::to_string(implementation->engine) + ", rate " +
+                     std::to_string(prepareStatus) + ", rate " +
                      std::to_string(options.sampleRate) + ", channels " +
                      std::to_string(options.maxChannels) + ", frames " +
                      std::to_string(options.maxFrames) + ", required " +
-                     std::to_string(api.engineMemoryRequired(
+                     std::to_string(backendApi.engineMemoryRequired(
                          options.sampleRate, options.maxChannels, options.maxFrames, 0)) +
                      ")");
   }
@@ -1050,13 +1050,13 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
           warnings.push_back({index, std::string(node.name), diagnostic, PresetEntryState::enabled});
       } else if (bassManagement) {
         ownedAsset = designBassManagementAsset(
-            bassConfig, options.sampleRate, options.maxFrames, api);
+            bassConfig, options.sampleRate, options.maxFrames, backendApi);
       } else if (crosstalk) {
         ownedAsset = designCrosstalkAsset(
             measured, node.parameters, options.sampleRate, processingChannels);
       } else {
         ownedAsset = designGeneratedFirAsset(
-            node.name, node.parameters, options.sampleRate, processingChannels, api);
+            node.name, node.parameters, options.sampleRate, processingChannels, backendApi);
       }
       generatedMemory.shrink(ownedAsset.payload.capacity());
       const auto &generatedAsset = sharedAsset ? sharedAsset->asset : ownedAsset;
@@ -1115,7 +1115,7 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
         co_return fail(nodeError(index, "invalid SFZ control metadata extent"), std::move(warnings));
       assetInfo.processing_channels = selectedProcessingChannels(channelSpec, options.maxChannels);
       auto additionalBytes = std::uint64_t{0};
-      const auto status = api.samplePlayerPreparationBytes(payload.data(), static_cast<std::uint32_t>(controlBytes),
+      const auto status = backendApi.samplePlayerPreparationBytes(payload.data(), static_cast<std::uint32_t>(controlBytes),
           static_cast<std::uint32_t>(payload.size()), generatedAsset.formatTag, options.sampleRate,
           assetInfo.processing_channels, options.maxFrames, 0.0, &additionalBytes, ET_SAMPLE_PLAYER_NOTE);
       if (status != ET_OK)

@@ -222,6 +222,7 @@ function(
   add_library(
     ${TARGET_NAME} SHARED
     ${DSP_SOURCES}
+    "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/effetune_live.cpp"
     "${backend_abi_source}"
     "${backend_asset_bridge_source}")
   get_target_property(dsp_includes effetune_dsp_core INCLUDE_DIRECTORIES)

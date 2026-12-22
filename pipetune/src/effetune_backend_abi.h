@@ -93,6 +93,65 @@ pipetune_effetune_instance_asset_copy_v1(
     const pipetune_effetune_asset_info_v1 *info, const uint8_t *payload,
     uint64_t payload_bytes, uint32_t format_tag);
 
+/** Opaque native engine. All operations on one engine are serialized by its owner. */
+typedef struct pipetune_engine pipetune_engine;
+/** One captured slot and its candidate or retired storage. */
+typedef struct pipetune_asset_change pipetune_asset_change;
+
+/**
+ * Private interface to the compiled variant's C++ engine.
+ * Each handle belongs to the library returning this table. The caller retains
+ * that library until the last change and engine have been destroyed.
+ */
+typedef struct pipetune_live_api {
+  /** Allocate and release an engine on control. */
+  pipetune_engine *(*engineCreate)(void);
+  void (*engineDestroy)(pipetune_engine *);
+  /** Prepare for the specified rate, planar width, block limit and telemetry capacity. */
+  et_status (*enginePrepare)(pipetune_engine *, float, uint32_t, uint32_t, uint32_t);
+  /** Discard processing history, retaining the preset. */
+  et_status (*engineReset)(pipetune_engine *);
+  /** Allocate a named instance on a stopped engine. */
+  et_instance (*instanceCreate)(pipetune_engine *, const char *);
+  /** Clear the given instance's history. */
+  et_status (*instanceReset)(pipetune_engine *, et_instance);
+  /** Stage packed floats and structured bytes with their layout hash and frame offset. */
+  et_status (*instanceSetParams)(pipetune_engine *, et_instance, const float *, uint32_t, uint32_t, uint32_t);
+  et_status (*instanceSetParamBytes)(pipetune_engine *, et_instance, const uint8_t *, uint32_t, uint32_t, uint32_t);
+  /** Transfer a complete asset during initial preparation only. */
+  et_status (*instanceAssetCopy)(pipetune_engine *, et_instance, uint32_t, const pipetune_effetune_asset_info_v1 *,
+                                 const uint8_t *, uint64_t, uint32_t);
+  /** Return the state of an asset slot, excluding diagnostic flags. */
+  uint32_t (*instanceAssetState)(pipetune_engine *, et_instance, uint32_t);
+  /** Run a single instance on planar samples with width, length and time in seconds. */
+  et_status (*instanceProcess)(pipetune_engine *, et_instance, float *, uint32_t, uint32_t, double);
+  /** Borrow the combined buffer until the next engine configuration. */
+  float *(*arenaCombinedPtr)(pipetune_engine *);
+  /** Configure a stopped pipeline from a complete binary routing descriptor. */
+  et_status (*pipelineConfigure)(pipetune_engine *, const uint8_t *, uint32_t);
+  /** Return the applied latency in DSP frames. */
+  uint32_t (*pipelineLatency)(pipetune_engine *);
+  /** Process the combined buffer with width, length, start time and bypass flag. */
+  et_status (*pipelineProcess)(pipetune_engine *, uint32_t, uint32_t, double, uint32_t);
+  /** Allocate and reclaim a change on control, even on rejection. */
+  pipetune_asset_change *(*newAsset)(void);
+  void (*deleteAsset)(pipetune_asset_change *);
+  /** Capture slot zero between render calls, superseding older changes. */
+  et_status (*captureAsset)(pipetune_engine *, et_instance, pipetune_asset_change *);
+  /** Prepare off audio from the snapshot. Null metadata requests a clear. */
+  et_status (*prepareAsset)(pipetune_asset_change *, const pipetune_effetune_asset_info_v1 *,
+                            const uint8_t *, uint64_t, uint32_t);
+  /** Consume a prepared change between render calls, preserving resident data on error. */
+  et_status (*applyAsset)(pipetune_engine *, pipetune_asset_change *);
+} pipetune_live_api;
+
+/**
+ * Retrieve the immutable table for this backend.
+ * @param size Expected table size in bytes.
+ * @return The table, or null for an incompatible caller.
+ */
+PIPETUNE_EFFETUNE_BACKEND_EXPORT const pipetune_live_api *pipetune_effetune_live_api_v1(uint32_t size);
+
 #ifdef __cplusplus
 }
 #endif

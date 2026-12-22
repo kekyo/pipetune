@@ -19,6 +19,7 @@
 namespace pipetune {
 
 struct DspBackendApi {
+  const pipetune_live_api *live = nullptr;
   decltype(&et_abi_version) abiVersion = nullptr;
   decltype(&et_build_flags) buildFlags = nullptr;
   decltype(&pipetune_effetune_backend_variant) backendVariant = nullptr;

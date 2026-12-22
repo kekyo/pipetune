@@ -1,0 +1,90 @@
+/* pipetune - Engine and User Interface for Applied EffeTune DSP on a Linux Desktop
+ * Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
+ * Under MIT.
+ * https://github.com/kekyo/pipetune/
+ */
+#include "effetune_backend_abi.h"
+#include "engine.h"
+
+#include <cstring>
+#include <new>
+
+// The upstream C handles index a private registry. Own the live engine here
+// so that processing, asset updates and routing all address the same object.
+struct pipetune_engine {
+  effetune::Engine dsp;
+};
+
+struct pipetune_asset_change {
+  effetune::Engine::InstanceAssetSnapshot snapshot;
+  effetune::Engine::InstanceAssetUpdate update;
+};
+
+static effetune::AssetBeginInfo assetInfo(const pipetune_effetune_asset_info_v1 &info) noexcept {
+  return {info.channels, info.frames, info.topology, info.head_block, info.rate_divider,
+          info.path_count, info.input_count, info.processing_channels, info.footprint_bytes, info.byte_size};
+}
+
+static et_status copyInitialAsset(pipetune_engine *engine, et_instance instance, uint32_t slot,
+    const pipetune_effetune_asset_info_v1 *info, const uint8_t *payload, uint64_t bytes, uint32_t format) noexcept {
+  if (!info || !payload || !bytes || bytes != info->byte_size) return ET_ERR_ARGS;
+  auto *staging = engine->dsp.beginInstanceAsset(instance, slot, assetInfo(*info), 0.0);
+  if (!staging) return ET_ERR_STATE;
+  std::memcpy(staging, payload, info->byte_size);
+  const auto result = engine->dsp.commitInstanceAsset(instance, slot, info->byte_size, format);
+  if (result != ET_OK) engine->dsp.abortInstanceAsset(instance, slot);
+  return result;
+}
+
+static et_status prepareAsset(pipetune_asset_change *change, const pipetune_effetune_asset_info_v1 *info,
+    const uint8_t *payload, uint64_t bytes, uint32_t format) noexcept {
+  if (!info && !payload && !bytes)
+    return effetune::Engine::prepareInstanceAssetClear(change->snapshot, change->update);
+  if (!info || !payload || !bytes || bytes != info->byte_size) return ET_ERR_ARGS;
+  const auto status = effetune::Engine::prepareInstanceAssetUpdate(
+      change->snapshot, assetInfo(*info), payload, info->byte_size, format, change->update);
+  return change->update.hasPreparationError() ? ET_ERR_ARGS : status;
+}
+
+extern "C" const pipetune_live_api *pipetune_effetune_live_api_v1(uint32_t size) {
+  static const pipetune_live_api api{
+      .engineCreate = [] { return new (std::nothrow) pipetune_engine; },
+      .engineDestroy = [](pipetune_engine *e) { delete e; },
+      .enginePrepare = [](pipetune_engine *e, float rate, uint32_t channels, uint32_t frames, uint32_t bytes) {
+        return e->dsp.prepare(rate, channels, frames, bytes);
+      },
+      .engineReset = [](pipetune_engine *e) { return e->dsp.reset(); },
+      .instanceCreate = [](pipetune_engine *e, const char *name) { return e->dsp.createInstance(name); },
+      .instanceReset = [](pipetune_engine *e, et_instance id) { return e->dsp.resetInstance(id); },
+      .instanceSetParams = [](pipetune_engine *e, et_instance id, const float *p, uint32_t n, uint32_t hash, uint32_t at) {
+        return e->dsp.setInstanceParams(id, p, n, hash, at);
+      },
+      .instanceSetParamBytes = [](pipetune_engine *e, et_instance id, const uint8_t *p, uint32_t n, uint32_t hash, uint32_t at) {
+        return e->dsp.setInstanceParamBytes(id, p, n, hash, at);
+      },
+      .instanceAssetCopy = copyInitialAsset,
+      .instanceAssetState = [](pipetune_engine *e, et_instance id, uint32_t slot) {
+        return e->dsp.instanceAssetState(id, slot) & 0xffu;
+      },
+      .instanceProcess = [](pipetune_engine *e, et_instance id, float *audio, uint32_t width, uint32_t frames, double time) {
+        return e->dsp.processInstance(id, audio, width, frames, time);
+      },
+      .arenaCombinedPtr = [](pipetune_engine *e) { return e->dsp.combined(); },
+      .pipelineConfigure = [](pipetune_engine *e, const uint8_t *data, uint32_t bytes) {
+        return e->dsp.configurePipeline(data, bytes);
+      },
+      .pipelineLatency = [](pipetune_engine *e) { return e->dsp.pipelineLatency(); },
+      .pipelineProcess = [](pipetune_engine *e, uint32_t width, uint32_t frames, double time, uint32_t bypass) {
+        return e->dsp.processPipeline(width, frames, time, bypass);
+      },
+      .newAsset = [] { return new (std::nothrow) pipetune_asset_change; },
+      .deleteAsset = [](pipetune_asset_change *change) { delete change; },
+      .captureAsset = [](pipetune_engine *e, et_instance id, pipetune_asset_change *change) {
+        return e->dsp.captureInstanceAssetSnapshot(id, 0, change->snapshot, 0.0);
+      },
+      .prepareAsset = prepareAsset,
+      .applyAsset = [](pipetune_engine *e, pipetune_asset_change *change) {
+        return e->dsp.applyInstanceAssetUpdate(change->update, true);
+      }};
+  return size == sizeof(api) ? &api : nullptr;
+}

@@ -280,6 +280,13 @@ static bool loadRemainingSymbols(void *handle, DspBackendApi &api,
   PIPETUNE_LOAD_DSP_SYMBOL(instanceAssetCopy,
                            pipetune_effetune_instance_asset_copy_v1)
 #undef PIPETUNE_LOAD_DSP_SYMBOL
+  decltype(&pipetune_effetune_live_api_v1) getLive = nullptr;
+  if (!loadSymbol(handle, "pipetune_effetune_live_api_v1", getLive, error)) return false;
+  api.live = getLive(sizeof(pipetune_live_api));
+  if (!api.live) {
+    error = "DSP backend has an incompatible live engine interface";
+    return false;
+  }
   return true;
 }
 
