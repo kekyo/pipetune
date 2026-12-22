@@ -751,6 +751,11 @@ See [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html).
 
 ## History
 
+- 2.19.0
+  - Added [virtual output routing](#using-a-virtual-output) with `pipetune setup --virtual-output`. You can select `PipeTune Processed Audio` in the desktop sound settings and choose your speakers or USB DAC in PipeTune. The desktop still controls each device's volume and mute.
+  - Updated the DSP engine to EffeTune 2.19.0. PipeTune now applies the master gain saved in 15Band PEQ presets.
+  - Added [Headphone EQ](./docs/en/details.md#headphone-eq) to correct headphone frequency response using the measurement and target curves saved in the preset. [Distortion Correction](./docs/en/details.md#external-assets) uses speaker measurements saved in EffeTune to correct distortion on each selected channel.
+  - PipeTune now updates the system tray only when the icon, status, or tooltip changes.
 - 2.18.1
   - Added experimental [remote DSP editing](#editing-dsp-from-another-device-experimental). Pair another device on the same LAN using a QR code or URL to adjust effects during playback. Edits leave the saved preset unchanged.
   - Included sample MPD and upmpdcli configurations for experimental [network playback](#playing-music-from-another-device-experimental). PipeTune processes music selected with an OpenHome or UPnP AV controller.
