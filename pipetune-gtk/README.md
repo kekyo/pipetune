@@ -24,30 +24,24 @@ fixed installed CLI path is invoked directly without a shell, and
 
 ## Controls and status
 
-The main window uses a persistent two-pane layout. The left pane remains
-visible while the right pane switches between Processing, Rate, DSP, Output,
-Remote Control, and Advanced settings. The default window size is
-1080 × 680 pixels and its supported minimum is 900 × 560 pixels. Both panes
-scroll independently at compact sizes.
+The left pane keeps the connection summary, DSP load, and output levels in
+view as you switch between Status, Processing, Sampling Frequency, DSP,
+Output, Remote Control, and Advanced. The default window size is 1080 × 680
+pixels and its supported minimum is 900 × 560 pixels. The right pane scrolls
+when needed.
 
-The left pane uses sectioned, non-selectable list rows instead of combining
-unrelated values into one line. Its always-expanded sections are:
+Opening the window, including from the tray, selects Status. Click a heading
+to expand or collapse its section. System and Live Configuration start open.
+Saved Configuration, Input / Sampling Frequencies, DSP / Performance, and
+Errors start closed. You can open several sections to compare values. The
+app remembers the open sections until it exits. Headings show the number
+of items with warnings or errors, even when collapsed. Hover over a
+truncated value to read it in full.
 
-- **System**;
-- **Live Configuration**;
-- **Saved Configuration**;
-- **Input / Sampling Frequencies**;
-- **DSP / Performance**; and
-- **Errors**.
-
-Together they display the daemon connection, live and saved processing
-choices, input format and rates, DSP backend, processing time and load, error
-counters, DSP activity, and diagnostics. Long values
-are ellipsized in the row and remain available in a tooltip. **Load** is a
-horizontal level meter below the connection summary,
-outside the scrolling status rows. Its left edge matches the heading and
-summary labels so it clears the status icon. It grows with the status pane from
-150 to 280 pixels and overlays the existing percentage text at the right edge.
+The horizontal load meter sits below the connection summary. Its left edge
+matches the heading and summary labels so it clears the status icon. It grows
+with the left pane from 150 to 280 pixels and shows the percentage at the
+right edge.
 The meter uses 11 restrained-saturation hue steps from teal through muted red.
 Its graphical fill is capped at 100%, while the text preserves the measured
 value above 100% so overload remains explicit.
@@ -73,8 +67,8 @@ dependency order:
 4. output configuration, together with a changed processing mode or preset; and
 5. processing mode or preset when no output change is needed.
 
-The Output page begins with peak meters for the preset's output channels in
-Ch order. The count is inferred from Matrix and Spatial Mapper routes, crossover
+Below the load meter, DSP output levels show peak values in channel order.
+The count is inferred from Matrix and Spatial Mapper routes, crossover
 band counts, channel selections, and other preset settings at load or reload time
 and remains fixed during playback.
 Single and multiple modes show the same count, including channels generated
@@ -83,9 +77,13 @@ They measure the audio before device volume in dBFS, relative to digital full sc
 unavailable or disconnected measurements are `—`, and peaks at or above
 0 dBFS turn red. Device mute, connection state, and channel assignment are not included, so an
 active meter does not guarantee audible output from the device.
+When mixed output measurements are available, a second row shows the combined
+Processed and Direct signals. Matching channel numbers align vertically.
+When space is tight, hover over a bar to see its numeric value.
 
 The Output page selects either the existing OS-managed single mode or multiple
-devices managed by PipeTune. Its applied configuration has `Device name`,
+devices managed by PipeTune. The device list expands with the window.
+Its applied configuration has `Device name`,
 `State`, and `Channels` columns. Devices appear in ascending order of their
 lowest assigned Ch number, with each channel list also sorted numerically.
 Display sorting does not change the saved assignments. Open
@@ -266,7 +264,7 @@ reloads an edited preset. A failed load retains the last confirmed configuration
 The DSP page's **Native backend** drop-down selects **Scalar**,
 **SIMD (Auto)**, or an applicable baseline, x86-64-v3, x86-64-v4, or Arm64
 SVE tier. Scalar is the compatibility default. Each row shows the availability
-and CPU requirement reported by the daemon; the status pane also shows the
+and CPU requirement reported by the daemon. The Status tab also shows the
 concrete effective tier, startup fallback, and validation diagnostics. A live
 backend change rebuilds and atomically replaces the active preset pipeline.
 DSP histories reset during replacement, and a discontinuity or brief silence
@@ -302,9 +300,9 @@ only while PipeTune's filter output is active and does not rewrite the global
 PipeWire clock configuration. With Suggest, PipeWire may use a different graph
 rate and perform conversion outside PipeTune while the DSP stays fixed.
 
-The persistent status pane passively displays the daemon's input, DSP, and
-negotiated graph rates. During a live transition the connection status says
-that switching is in progress, and the PCM rate controls are disabled.
+On the Status tab, expand Input / Sampling Frequencies to see the daemon's
+input, DSP, and negotiated graph rates. During a live transition the connection
+status says that switching is in progress, and the PCM rate controls are disabled.
 
 The GUI writes the complete applied snapshot to:
 
@@ -379,7 +377,7 @@ code displayed in the window. The scenarios verify:
 
 - per-user setup from primary, application-menu, and hidden startup paths;
 - setup failure diagnostics followed by an ordinary control connection;
-- the persistent status pane, all six settings pages, and minimum geometry;
+- persistent meters, expandable status sections, all seven tabs, and minimum geometry;
 - responsive preset and device lists, and collapsible channel assignments;
 - the DSP Load meter's accessible range, measured value, responsive
   right-aligned width, rendered fill, and hue;
