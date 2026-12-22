@@ -344,11 +344,12 @@ const resizeStatusPaneTo = async (targetWidth: number): Promise<void> => {
   } finally {
     await session.app.input.setMouseButton('left', false);
   }
+  const expectedWidth = Math.max(340, targetWidth);
   await toPass(
     async () => {
-      expect(
-        Math.abs((await statusPane.capture()).bounds.width - targetWidth)
-      ).toBeLessThanOrEqual(5);
+      const bounds = (await statusPane.capture()).bounds;
+      expect(bounds.x).toBe(initialBounds.x);
+      expect(Math.abs(bounds.width - expectedWidth)).toBeLessThanOrEqual(5);
     },
     {
       timeoutMs: 10_000,
@@ -672,7 +673,8 @@ describe('PipeTune GTK dialog', () => {
     await waitForConnected();
     const window = await getElement('mainWindow', 'window');
     await window.resizeTo(900, 560);
-    await resizeStatusPaneTo(340);
+    // Drag past the minimum. The first channels must not slide off the window.
+    await resizeStatusPaneTo(250);
     const pane = await getWidget('persistentStatusPane');
     const load = await getWidget('status-dsp-load-meter');
     const dsp = await getWidget('output-level-1');
