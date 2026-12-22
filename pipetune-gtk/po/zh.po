@@ -823,6 +823,9 @@ msgstr "启动配置路径不可用"
 msgid "State"
 msgstr "状态"
 
+msgid "Status"
+msgstr "状态"
+
 msgid "Suggest"
 msgstr "建议"
 

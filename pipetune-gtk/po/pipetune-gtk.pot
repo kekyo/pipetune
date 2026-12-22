@@ -819,6 +819,9 @@ msgstr ""
 msgid "State"
 msgstr ""
 
+msgid "Status"
+msgstr ""
+
 msgid "Suggest"
 msgstr ""
 

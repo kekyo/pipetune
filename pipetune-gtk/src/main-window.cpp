@@ -444,6 +444,10 @@ void presentMainWindow(
   if (ui.window == nullptr) {
     return;
   }
+  // The tray reuses this window. Raising it during an edit must keep the page.
+  if (!gtk_widget_get_visible(ui.window)) {
+    gtk_stack_set_visible_child_name(GTK_STACK(ui.settingsStack), "status");
+  }
   gtk_widget_show_all(ui.window);
   // Allow long translated tab names to share the available width in a compact window.
   gtk_container_foreach(GTK_CONTAINER(ui.settingsSwitcher), +[](GtkWidget *button, gpointer) {

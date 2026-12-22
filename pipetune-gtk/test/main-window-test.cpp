@@ -166,8 +166,12 @@ static bool checkSettingsPages(const pipetune_gtk::MainWindowUi &ui) {
   auto *children =
       gtk_container_get_children(GTK_CONTAINER(ui.settingsStack));
   const auto count = g_list_length(children);
+  auto *status = gtk_stack_get_child_by_name(GTK_STACK(ui.settingsStack), "status");
+  const auto statusFirst = status != nullptr && children->data == status;
   g_list_free(children);
-  return check(count == 6, "settings page count differs") &&
+  return check(count == 7, "settings page count differs") &&
+         check(statusFirst && gtk_widget_is_ancestor(ui.statusList, status),
+               "status rows must be on the first page") &&
          check(gtk_stack_get_child_by_name(GTK_STACK(ui.settingsStack), "remote") != nullptr,
                "remote control settings page is missing") &&
          check(gtk_stack_get_child_by_name(GTK_STACK(ui.settingsStack), "output") != nullptr,
@@ -539,6 +543,8 @@ int main(int argc, char **argv) {
   const auto presentationWorks =
       check(gtk_widget_get_visible(ui.window) != FALSE,
             "presenting the main window must make it visible") &&
+      check(g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(ui.settingsStack)), "status") == 0,
+            "the window must open on Status") &&
       check(gtk_widget_get_visible(ui.persistentStatusPane) != FALSE,
             "persistent status pane must be visible") &&
       check(gtk_widget_get_visible(ui.settingsPane) != FALSE,
@@ -555,6 +561,9 @@ int main(int argc, char **argv) {
   gtk_stack_set_transition_duration(GTK_STACK(ui.settingsStack), 0);
   gtk_stack_set_visible_child_name(GTK_STACK(ui.settingsStack),
                                    "advanced");
+  pipetune_gtk::presentMainWindow(ui, std::nullopt);
+  if (!check(g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(ui.settingsStack)), "advanced") == 0,
+             "raising an open window must preserve the active page")) return 1;
   gtk_paned_set_position(GTK_PANED(ui.mainPaned), 455);
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui.logToggleButton),
                                TRUE);
