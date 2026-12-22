@@ -211,30 +211,8 @@ function(
   VARIANT_NAME
   VARIANT_ID
   NATIVE_PROCESSOR
-  EFFETUNE_DSP_DIR
+  DSP_SOURCES
   OUTPUT_DIRECTORY)
-  set(
-    effetune_production_sources
-    "${EFFETUNE_DSP_DIR}/core/allocation_guard.cpp"
-    "${EFFETUNE_DSP_DIR}/core/abi.cpp"
-    "${EFFETUNE_DSP_DIR}/core/arena.cpp"
-    "${EFFETUNE_DSP_DIR}/core/design_fft.cpp"
-    "${EFFETUNE_DSP_DIR}/core/engine.cpp"
-    "${EFFETUNE_DSP_DIR}/core/graph.cpp"
-    "${EFFETUNE_DSP_DIR}/core/partitioned_convolver.cpp"
-    "${EFFETUNE_DSP_DIR}/core/registry.cpp"
-    "${EFFETUNE_DSP_DIR}/core/spectrum_tap.cpp"
-    "${EFFETUNE_DSP_DIR}/core/telemetry.cpp")
-  file(
-    GLOB_RECURSE effetune_plugin_sources
-    CONFIGURE_DEPENDS
-    "${EFFETUNE_DSP_DIR}/plugins/*/kernel.cpp")
-  list(APPEND effetune_production_sources ${effetune_plugin_sources})
-  list(
-    APPEND effetune_production_sources
-    "${EFFETUNE_DSP_DIR}/plugins/lofi/gsm_full_rate_simulator/codec.cpp"
-    "${EFFETUNE_DSP_DIR}/plugins/others/sfz/sfz_effect_cost_bridge.cpp")
-
   set(backend_abi_source
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/effetune_backend_abi.c")
   set(backend_asset_bridge_source
@@ -243,17 +221,12 @@ function(
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/effetune_backend_exports.map")
   add_library(
     ${TARGET_NAME} SHARED
-    ${effetune_production_sources}
+    ${DSP_SOURCES}
     "${backend_abi_source}"
     "${backend_asset_bridge_source}")
+  get_target_property(dsp_includes effetune_dsp_core INCLUDE_DIRECTORIES)
   target_include_directories(
-    ${TARGET_NAME}
-    PUBLIC "${EFFETUNE_DSP_DIR}/include"
-    PRIVATE
-      "${EFFETUNE_DSP_DIR}/bindings/generated"
-      "${EFFETUNE_DSP_DIR}/core"
-      "${EFFETUNE_DSP_DIR}/generated/cpp"
-      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src")
+    ${TARGET_NAME} PRIVATE ${dsp_includes} "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src")
   target_link_libraries(
     ${TARGET_NAME} PRIVATE ${PFFFT_TARGET} effetune_tree_models)
   pipetune_configure_effetune_native_layout(${TARGET_NAME} PRIVATE "${NATIVE_PROCESSOR}")
@@ -324,44 +297,29 @@ function(
     native_processor
     "${CMAKE_SYSTEM_PROCESSOR}"
     "${CMAKE_SIZEOF_VOID_P}")
-  pipetune_configure_effetune_mxcsr_source(
-    "${EFFETUNE_DSP_DIR}/core/engine.cpp"
-    "${native_processor}")
 
-  set(registry_source "${EFFETUNE_DSP_DIR}/core/registry.cpp")
-  set_property(
-    SOURCE "${registry_source}"
-    APPEND
-    PROPERTY OBJECT_DEPENDS "${EFFETUNE_DSP_DIR}/registry.inc")
+  # Use the native core's production sources for every CPU variant. The upstream
+  # static library also includes a test kernel when BUILD_TESTING is enabled.
+  get_target_property(core_sources effetune_dsp_core SOURCES)
+  set(test_directory "${EFFETUNE_DSP_DIR}/test")
+  set(dsp_sources)
+  foreach(source IN LISTS core_sources)
+    cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${EFFETUNE_DSP_DIR}" NORMALIZE)
+    cmake_path(IS_PREFIX test_directory "${source}" is_test)
+    if(is_test)
+      continue()
+    endif()
+    list(APPEND dsp_sources "${source}")
 
-  # EffeTune applies this source-specific policy in its own DSP directory.
-  # Source properties are directory-scoped, so mirror it for the PipeTune-owned
-  # shared backends to preserve the official golden outputs.
-  set_property(
-    SOURCE
-      "${EFFETUNE_DSP_DIR}/plugins/analyzer/analog_meter/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/analyzer/rhythm_analyzer/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/analyzer/note_spectrogram/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/others/sfz_note_player/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/others/soundfont_player/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/others/speaker_distortion_correction/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/resonator/adaptive_prediction_effect/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/eq/tonal_balance_eq/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/dynamics/attack_tonal_balance/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/dynamics/auto_leveler/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/lofi/bluetooth_sbc_simulator/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/lofi/cassette_artifacts/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/lofi/tape_artifacts/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/lofi/tv_audio_simulator/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/lofi/vinyl_artifacts/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/lofi/vinyl_simulator/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/restoration/click_remover/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/restoration/clip_restorer/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/restoration/noise_reduction/kernel.cpp"
-      "${EFFETUNE_DSP_DIR}/plugins/saturation/tube_simulator/kernel.cpp"
-    APPEND
-    PROPERTY COMPILE_OPTIONS
-             "$<$<COMPILE_LANG_AND_ID:CXX,AppleClang,Clang,GNU>:-ffp-contract=off>")
+    # Source properties are directory-scoped. Preserve the native rounding
+    # policy, platform workarounds and registry dependency in the shared builds.
+    foreach(property IN ITEMS COMPILE_OPTIONS OBJECT_DEPENDS)
+      get_source_file_property(value "${source}" TARGET_DIRECTORY effetune_dsp_core ${property})
+      if(value)
+        set_property(SOURCE "${source}" APPEND PROPERTY ${property} "${value}")
+      endif()
+    endforeach()
+  endforeach()
 
   if(native_processor MATCHES "^(i[3-6]86|x86)$")
     # SFZ and its shared note analysis require IEEE-width intermediates. The
@@ -394,7 +352,7 @@ function(
     SCALAR
     PIPETUNE_EFFETUNE_BACKEND_VARIANT_SCALAR
     "${native_processor}"
-    "${EFFETUNE_DSP_DIR}"
+    "${dsp_sources}"
     "${OUTPUT_DIRECTORY}")
   pipetune_add_native_shared_backend(
     pipetune_effetune_dsp_simd_shared
@@ -403,7 +361,7 @@ function(
     SIMD_BASELINE
     PIPETUNE_EFFETUNE_BACKEND_VARIANT_SIMD_BASELINE
     "${native_processor}"
-    "${EFFETUNE_DSP_DIR}"
+    "${dsp_sources}"
     "${OUTPUT_DIRECTORY}")
 
   set(
@@ -424,7 +382,7 @@ function(
       X86_64_V3
       PIPETUNE_EFFETUNE_BACKEND_VARIANT_X86_64_V3
       "${native_processor}"
-      "${EFFETUNE_DSP_DIR}"
+      "${dsp_sources}"
       "${OUTPUT_DIRECTORY}")
     list(APPEND backend_targets pipetune_effetune_dsp_x86_64_v3_shared)
   endif()
@@ -442,7 +400,7 @@ function(
       X86_64_V4
       PIPETUNE_EFFETUNE_BACKEND_VARIANT_X86_64_V4
       "${native_processor}"
-      "${EFFETUNE_DSP_DIR}"
+      "${dsp_sources}"
       "${OUTPUT_DIRECTORY}")
     list(APPEND backend_targets pipetune_effetune_dsp_x86_64_v4_shared)
   endif()
@@ -460,7 +418,7 @@ function(
       ARM64_SVE
       PIPETUNE_EFFETUNE_BACKEND_VARIANT_ARM64_SVE
       "${native_processor}"
-      "${EFFETUNE_DSP_DIR}"
+      "${dsp_sources}"
       "${OUTPUT_DIRECTORY}")
     list(APPEND backend_targets pipetune_effetune_dsp_arm64_sve_shared)
   endif()
