@@ -219,6 +219,8 @@ static bool testFilterEdits(const std::filesystem::path &directory) {
       Pair{"FIR Crossover", R"("lt":"0","bc":2,"pm":"min","tp":8192,"s1":-48)", R"("f1":400)", R"("f1":1200)", 4},
       Pair{"Group Delay EQ", R"("lt":"0","tp":4096)", R"("d7":-1)", R"("d7":2)"},
       Pair{"Group Delay PEQ", R"("lt":"0","tp":4096,"t0":"pk","f0":1000,"q0":1,"e0":true)", R"("d0":-1)", R"("d0":1)"},
+      Pair{"Group Delay EQ", R"("lt":"0","tp":4096)", R"("d7":0)", R"("d7":2)"},
+      Pair{"Group Delay PEQ", R"("lt":"0","tp":4096,"t0":"pk","f0":1000,"q0":1,"e0":true)", R"("d0":0)", R"("d0":1)"},
       Pair{"Bass Management", R"("ph":"Linear","tp":"8192","su":2,"ro":[1,3],"rt":[2])", R"("fc":[80])", R"("fc":[120])"}};
   auto passed = true;
   for (const auto &pair : cases) {
@@ -288,6 +290,47 @@ static bool testFilterEdits(const std::filesystem::path &directory) {
     }
   }
   return passed;
+}
+
+static bool testLiveCompensation(const std::filesystem::path &directory) {
+  const auto path = writeSharedIrPreset(directory);
+  auto id = std::string{};
+  for (const auto &file : std::filesystem::directory_iterator(directory / "ir-library"))
+    if (file.path().extension() == ".wav") id = file.path().stem().string();
+  const auto chain = [&](int latency, bool split) {
+    return R"([{"nm":"IR Reverb","ch":"L","cr":"full","de":false,"dw":0,"ir":")" + id +
+        R"(","lt":)" + std::to_string(latency) + (split ? R"(,"ob":1})" : "}") +
+        R"(,{"nm":"Volume","ch":"R","vl":0},{"nm":"Volume","ch":"L","vl":0)" +
+        (split ? R"(,"ib":1})" : "}") + R"(,{"nm":"Volume","vl":0}])";
+  };
+  std::ofstream(path) << chain(0, false);
+  const auto context = pipetune::PipelineLoadContext{directory / "measurements", directory};
+  auto loaded = pipetune::loadDspPipeline(path, {48000, 2, 128}, context);
+  if (!check(loaded.pipeline != nullptr, loaded.error.c_str())) return false;
+  auto slot = pipetune::DspPipelineSlot(std::move(loaded.pipeline));
+  for (const auto &[latency, split] : std::array{std::pair{128, false}, std::pair{128, true},
+                                               std::pair{256, true}, std::pair{0, true}}) {
+    auto edit = pipetune::DspPipelineEdit(slot);
+    auto recipe = std::make_shared<const std::string>(chain(latency, split));
+    if (!check(pipetune::runPreparation<bool>([&] { return edit.prepare(recipe, {}, {}); }) &&
+               edit.commit(slot, {}, {}) && slot.activeLatencyFrames() == static_cast<unsigned>(latency),
+               "publish the compensated latency of the new IR and its route")) return false;
+    auto peaks = std::array<int, 2>{};
+    for (auto block = 0; block < 48; ++block) {
+      auto pcm = std::array<float, 256>{};
+      // A send adds the direct signal back at its destination.
+      if (block == 40) pcm[0] = pcm[128] = 1;
+      if (!check(slot.process(pcm, 2, 128, block / 375.0) == pipetune::ProcessStatus::ok,
+                 "render the compensated path")) return false;
+      for (auto i = 0; i < 256; ++i) if (std::abs(pcm[i]) > 0.25f) {
+        if (!check((block - 40) * 128 + i % 128 == latency,
+                   "left and right must meet exactly at the reported DSP latency")) return false;
+        ++peaks[i / 128];
+      }
+    }
+    if (!check(peaks[0] == 1 && peaks[1] == 1, "both channels must reach the merge once")) return false;
+  }
+  return true;
 }
 
 static bool testSharedPreparation(const std::filesystem::path &directory) {
@@ -734,7 +777,8 @@ int main(int argc, char **argv) {
   const auto diagnostics = testPreparationDiagnostics(directory);
   const auto dependencies = testFailedDependencies(directory);
   const auto publication = testPublishedDiagnostics();
-  const auto sharing = testSharedPreparation(directory) && testIrEditPreservesTail(directory / "edit");
+  const auto sharing = testSharedPreparation(directory) && testIrEditPreservesTail(directory / "edit") &&
+      testLiveCompensation(directory / "latency");
   const auto sfzSharing = testSharedSfzPreparation(directory);
   const auto reservations = testCombinedReservations() && testFilterEdits(directory / "filters");
   auto asynchronous = true;

@@ -97,6 +97,8 @@ pipetune_effetune_instance_asset_copy_v1(
 typedef struct pipetune_engine pipetune_engine;
 /** One captured slot and its candidate or retired storage. */
 typedef struct pipetune_asset_change pipetune_asset_change;
+/** Opaque owner snapshot, planned compensation and retired delay lines. */
+typedef struct pipetune_route_change pipetune_route_change;
 
 /**
  * Private interface to the compiled variant's C++ engine.
@@ -143,6 +145,15 @@ typedef struct pipetune_live_api {
                             const uint8_t *, uint64_t, uint32_t);
   /** Consume a prepared change between render calls, preserving resident data on error. */
   et_status (*applyAsset)(pipetune_engine *, pipetune_asset_change *);
+  /** Allocate or reclaim a routing or latency change on control. */
+  pipetune_route_change *(*newRoute)(void);
+  void (*deleteRoute)(pipetune_route_change *);
+  /** Capture on the owner. A null descriptor selects latency-only reconciliation. */
+  et_status (*captureRoute)(pipetune_engine *, pipetune_route_change *, const uint8_t *, uint32_t);
+  /** Allocate and plan delay lines using only captured state. */
+  et_status (*prepareRoute)(pipetune_route_change *);
+  /** Publish on the owner, setting the last argument when the output needs a fade. */
+  et_status (*publishRoute)(pipetune_engine *, pipetune_route_change *, uint32_t *);
 } pipetune_live_api;
 
 /**

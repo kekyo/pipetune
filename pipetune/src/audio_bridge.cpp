@@ -238,6 +238,13 @@ std::uint32_t AudioTransitionSilencer::apply(
     beginTransition(silenceFrames, fadeFrames);
   }
 
+  // With a complete steady block, only its last frame is needed in case
+  // the next boundary starts a fade.
+  if (phase_ == Phase::steady && frameCount && availableFrames == frameCount) {
+    for (auto channel = 0u; channel < channelCount; ++channel)
+      lastOutputSamples_[channel] = planarSamples[static_cast<std::size_t>(channel + 1) * frameCount - 1];
+    return 0;
+  }
   auto adjustedFrames = std::uint32_t{0};
   for (auto frame = std::uint32_t{0}; frame < frameCount; ++frame) {
     const auto available = frame < availableFrames;

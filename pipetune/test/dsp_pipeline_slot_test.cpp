@@ -3,7 +3,8 @@
  * Under MIT.
  * https://github.com/kekyo/pipetune/
  */
-#include "dsp_pipeline_slot.h"
+#include "dsp_pipeline_edit.h"
+#include "preparation_dispatcher.h"
 #include "dsp_idle_runtime_state.h"
 
 #include "pipetune/dsp_backend.h"
@@ -417,6 +418,73 @@ static bool testIgnoredIdlePolicyKeepsDspActive(
                "ignored idle policy must invoke native DSP") &&
          check(allApproximately(samples, 0.5F),
                "ignored idle policy must preserve generated output");
+}
+
+static bool testRouteEdits(const std::filesystem::path &directory) {
+  const auto path = directory / "route.effetune_preset";
+  const auto chain = [](bool swapped, bool send, int volume) {
+    const auto gain = std::string(R"({"nm":"Volume","ch":"L","vl":)") + std::to_string(volume) +
+        (send ? R"(,"ib":1})" : "}");
+    const auto clip = std::string(R"({"nm":"Hard Clipping","ch":"L","th":-12)") +
+        (send ? R"(,"ob":1})" : "}");
+    return "[" + (swapped ? clip + "," + gain : gain + "," + clip) +
+        R"(,{"nm":"Delay","ch":"R","pd":0,"ds":1,"dp":0,"hd":20000,"ld":20,"mx":100,"fb":0,"pp":0}])";
+  };
+  const auto load = [&](const std::string &recipe) {
+    std::ofstream(path) << recipe;
+    return pipetune::loadDspPipeline(path, {48000, 2, 32}).pipeline;
+  };
+  auto first = load(chain(false, false, -6));
+  auto expectedChain = load(chain(true, false, -6));
+  if (!check(first && expectedChain && first->activePluginCount() == 3, "load editable routing")) return false;
+  auto slot = pipetune::DspPipelineSlot(std::move(first));
+  auto reference = pipetune::DspPipelineSlot(std::move(expectedChain));
+  const auto generation = slot.activeGeneration();
+  auto changed = false;
+  auto peaks = 0u;
+  for (auto block = 0u; block < 14; ++block) {
+    if (block == 1 || block == 6) {
+      auto next = std::make_shared<const std::string>(chain(true, block == 6, -6));
+      auto edit = pipetune::DspPipelineEdit(slot);
+      if (!check(pipetune::runPreparation<bool>([&] { return edit.prepare(next, {}, {}); }) &&
+                 edit.commit(slot, {}, {}) && slot.activeGeneration() == generation,
+                 "publish order and bus changes while preserving the active engine")) return false;
+      if (block == 6) {
+        reference.replace(load(*next));
+        auto prior = std::array<float, 64>{};
+        for (auto i = 0u; i < block; ++i) {
+          std::fill_n(prior.begin(), 32, i == 0 ? 0.9f * std::pow(10.0f, -6.0f / 20) : 0.9f);
+          if (!check(reference.process(prior, 2, 32, i / 1500.0) == pipetune::ProcessStatus::ok,
+                     "prime the reference clipping filter")) return false;
+        }
+      }
+    }
+    if (block == 10) {
+      const auto next = std::make_shared<const std::string>(chain(true, true, -12));
+      if (!check(slot.updateParameters(next) && reference.updateParameters(next),
+                 "update the correct Volume instance after reordering")) return false;
+    }
+    auto actual = std::array<float, 64>{};
+    std::fill_n(actual.begin(), 32, 0.9f);
+    if (block == 0) actual[32] = 1;
+    auto expected = actual;
+    // Both clipping filters must see the same input before the reorder.
+    if (block == 0) std::fill_n(expected.begin(), 32, 0.9f * std::pow(10.0f, -6.0f / 20));
+    if (!check(slot.process(actual, 2, 32, block / 1500.0) == pipetune::ProcessStatus::ok &&
+               reference.process(expected, 2, 32, block / 1500.0) == pipetune::ProcessStatus::ok,
+               "render reordered and reference pipelines")) return false;
+    if (block == 0) changed = std::abs(actual[31] - expected[31]) > 0.05f;
+    for (auto i = 0u; i < 32; ++i) {
+      if (block && !check(std::abs(actual[i] - expected[i]) < 1e-6, "clipping and volume must use the new order and buses"))
+        return false;
+      if (block < 6 && !check(actual[i+32] == expected[i+32], "retain the delay line across reordering")) return false;
+      if (std::abs(actual[i+32]) > 0.5f) {
+        if (!check(block * 32 + i == 48, "the delay impulse must stay at sample 48")) return false;
+        ++peaks;
+      }
+    }
+  }
+  return check(changed && peaks == 1, "reordering must change clipping and deliver the pending impulse once");
 }
 
 static bool testEditPreservesReverbTail(const std::filesystem::path &directory) {
@@ -1034,7 +1102,7 @@ int main() {
   const auto dcOffset = writeDcOffsetPreset(directory);
   const auto delay = writeDelayPreset(directory);
   const auto tubeSimulator = writeTubeSimulatorPreset(directory);
-  const auto passed = testEditPreservesReverbTail(directory) && testMatrixResetRoutes(directory) && testMatrixIdleResume(directory) &&
+  const auto passed = testRouteEdits(directory) && testEditPreservesReverbTail(directory) && testMatrixResetRoutes(directory) && testMatrixIdleResume(directory) &&
                       testMeasurementIdlePolicy(directory) && testBassManagementIdlePolicy(directory) && testAttackBassIdlePolicy(directory) && testTvIdlePolicy(directory) && testReplacementChangesPcm(positive, negative) &&
                       testBypassDoesNotReportDspWork() &&
                       testActivePipelineLatencyTracksReplacement(

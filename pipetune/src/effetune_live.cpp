@@ -20,6 +20,43 @@ struct pipetune_asset_change {
   effetune::Engine::InstanceAssetUpdate update;
 };
 
+struct pipetune_route_change {
+  effetune::Engine::PipelineTopologySnapshot topology;
+  effetune::Engine::PipelineLatencySnapshot latency;
+  effetune::Engine::PipelineLatencyUpdate update;
+  bool reroute = false;
+  effetune::Engine::LatencyChange compensation = effetune::Engine::LatencyChange::None;
+};
+
+static et_status captureRoute(pipetune_engine *engine, pipetune_route_change *change,
+    const uint8_t *descriptor, uint32_t bytes) noexcept {
+  change->reroute = descriptor != nullptr;
+  if (change->reroute)
+    return engine->dsp.capturePipelineTopology(descriptor, bytes, change->topology);
+  change->compensation = engine->dsp.pipelineLatencyChange();
+  if (change->compensation == effetune::Engine::LatencyChange::None) return ET_OK;
+  return engine->dsp.capturePipelineLatencySnapshot(change->latency);
+}
+
+static et_status prepareRoute(pipetune_route_change *change) noexcept {
+  if (change->reroute)
+    return effetune::Engine::preparePipelineTopology(change->topology, change->update);
+  if (change->compensation == effetune::Engine::LatencyChange::None) return ET_OK;
+  return effetune::Engine::preparePipelineLatencyUpdate(change->latency, change->update);
+}
+
+static et_status publishRoute(pipetune_engine *engine, pipetune_route_change *change,
+    uint32_t *gate) noexcept {
+  if (change->reroute) {
+    *gate = engine->dsp.topologyNeedsGate(change->topology, change->update);
+    return engine->dsp.publishPipelineTopology(change->topology, change->update);
+  }
+  *gate = change->compensation == effetune::Engine::LatencyChange::Gate;
+  if (change->compensation == effetune::Engine::LatencyChange::None)
+    return engine->dsp.pipelineLatencyChange() == effetune::Engine::LatencyChange::None ? ET_OK : ET_ERR_STATE;
+  return engine->dsp.applyPipelineLatencyUpdate(change->update);
+}
+
 static effetune::AssetBeginInfo assetInfo(const pipetune_effetune_asset_info_v1 &info) noexcept {
   return {info.channels, info.frames, info.topology, info.head_block, info.rate_divider,
           info.path_count, info.input_count, info.processing_channels, info.footprint_bytes, info.byte_size};
@@ -85,6 +122,11 @@ extern "C" const pipetune_live_api *pipetune_effetune_live_api_v1(uint32_t size)
       .prepareAsset = prepareAsset,
       .applyAsset = [](pipetune_engine *e, pipetune_asset_change *change) {
         return e->dsp.applyInstanceAssetUpdate(change->update, true);
-      }};
+      },
+      .newRoute = [] { return new (std::nothrow) pipetune_route_change; },
+      .deleteRoute = [](pipetune_route_change *change) { delete change; },
+      .captureRoute = captureRoute,
+      .prepareRoute = prepareRoute,
+      .publishRoute = publishRoute};
   return size == sizeof(api) ? &api : nullptr;
 }

@@ -7,6 +7,7 @@
 
 #include "dsp_backend_loader.h"
 #include "dsp_pipeline_edit.h"
+#include "audio_bridge.h"
 #include "bass_management_config.h"
 #include "dsp_catalog.h"
 #include "generated_fir_asset.h"
@@ -113,7 +114,7 @@ struct ActiveNode {
 struct InstanceRecord {
   ActiveNode route{};
   bool replaceable = false;
-  std::uint32_t filterDelay = 0;
+  std::size_t parameterIndex = 0;
   std::vector<float> parameters;
   pipetune_effetune_asset_info_v1 info{};
   std::vector<AssetFileSnapshot> snapshots;
@@ -123,7 +124,6 @@ struct InstanceRecord {
 };
 
 struct DspPipeline::Impl {
-  std::vector<et_instance> editableInstances;
   std::vector<std::uint64_t> appliedEdits;
   std::vector<LiveParameters> acceptedEdits;
   std::array<std::vector<LiveParameters>, 3> buffers;
@@ -139,7 +139,12 @@ struct DspPipeline::Impl {
   std::uint32_t maxChannels = 0;
   std::uint32_t outputChannelCount = 0;
   std::uint32_t maxFrames = 0;
-  std::uint32_t latencyFrames = 0;
+  std::atomic<std::uint32_t> latencyFrames{0};
+  AudioTransitionSilencer transition{0};
+  bool rendered = false;
+
+  std::uint32_t fadeFrames() const noexcept { return static_cast<std::uint32_t>(sampleRate * 0.005F); }
+  bool publishRoute(DspOwner owner, std::span<const std::uint8_t> descriptor, cardio::cancellation cancellation);
   std::size_t activePluginCount = 0;
   std::vector<PresetEntry> presetEntries;
   std::shared_ptr<const std::string> presetRecipe;
@@ -164,6 +169,11 @@ struct DspPipelineEdit::Data {
   PipelineLoadContext context;
   std::vector<std::vector<AssetFileSnapshot>> snapshots;
   std::vector<bool> replaceable;
+  std::uint32_t outputs;
+  std::vector<ActiveNode> routes;
+  std::vector<std::size_t> order;
+  std::shared_ptr<const std::string> proposed;
+  bool matchRoutes(yyjson_val *before, yyjson_val *after);
   std::size_t index = SIZE_MAX;
   std::unique_ptr<DspPipeline::Impl> candidate;
   AssetMemoryReservation working;
@@ -174,13 +184,19 @@ struct DspPipelineEdit::Data {
 DspPipelineEdit::DspPipelineEdit(const DspPipelineSlot &slot) {
   const auto &source = *slot.current_->implementation_;
   if (slot.stagedPrevious_ || !source.engine || !source.presetRecipe) return;
+  // An omitted processor may become usable when a missing measurement
+  // appears. Only the full loader can create the missing instance.
+  for (const auto &entry : source.presetEntries)
+    if (entry.state == PresetEntryState::ignored && !entry.diagnostics.empty()) return;
   data_ = std::make_unique<Data>();
   data_->sequence = slot.activationSequence_.load();
   data_->original = source.presetRecipe;
   data_->backend = source.backend;
   data_->context = source.loadContext;
+  data_->outputs = source.outputChannelCount;
   data_->options = {source.sampleRate, source.maxChannels, source.maxFrames, source.inferChannels};
   for (const auto &record : source.records) {
+    data_->routes.push_back(record.route);
     data_->snapshots.push_back(record.snapshots);
     data_->replaceable.push_back(record.replaceable);
   }
@@ -726,6 +742,8 @@ ProcessStatus DspPipeline::process(std::span<float> planarSamples, std::uint32_t
     return ProcessStatus::dspError;
   }
   std::memcpy(planarSamples.data(), arena, byteCount);
+  impl.transition.apply(planarSamples, channelCount, frameCount, frameCount, 0, 0, impl.fadeFrames());
+  impl.rendered = true;
   return ProcessStatus::ok;
 }
 
@@ -738,6 +756,8 @@ ProcessStatus DspPipeline::reset() noexcept {
   }
   const auto &api = *dspBackendApi(*implementation_->backend).live;
   if (api.engineReset(implementation_->engine) != ET_OK) return ProcessStatus::dspError;
+  implementation_->transition = AudioTransitionSilencer(0);
+  implementation_->rendered = false;
   for (auto &sfz : implementation_->sfzEventInstances)
     if (primeSfzEvent(api, implementation_->engine, sfz,
             implementation_->sampleRate, implementation_->maxFrames) != ET_OK)
@@ -762,7 +782,7 @@ std::uint32_t DspPipeline::maxFrames() const noexcept {
 }
 
 std::uint32_t DspPipeline::latencyFrames() const noexcept {
-  return implementation_ == nullptr ? 0 : implementation_->latencyFrames;
+  return implementation_ == nullptr ? 0 : implementation_->latencyFrames.load(std::memory_order_acquire);
 }
 
 std::size_t DspPipeline::activePluginCount() const noexcept {
@@ -831,14 +851,16 @@ bool DspPipeline::updateParameters(const std::shared_ptr<const std::string> &rec
       auto *lhs = yyjson_obj_get(oldNode, field), *rhs = yyjson_obj_get(newNode, field);
       if (lhs != rhs && (!lhs || !rhs || !yyjson_equals(lhs, rhs))) return false;
     }
-    const auto instance = impl.editableInstances[index];
-    if (!instance) return false;
+    const auto &record = impl.records[index];
+    const auto instance = record.route.instance;
+    if (!instance || !supportsLiveParameters(impl.presetEntries[index].name)) return false;
     const auto *def = findDspByDisplayName(yyjson_get_str(yyjson_obj_get(newNode, "nm")));
     auto packed = packDspParameters(*def, newNode);
     if (!packed.error.empty()) throw std::invalid_argument(packed.error);
     if (packed.floats == packDspParameters(*def, oldNode).floats) continue;
-    auto changed = LiveParameters{index, instance, def->hash, std::move(packed.floats), impl.editRevision + 1};
-    const auto existing = std::ranges::find(updates, index, &LiveParameters::index);
+    // Keep the mailbox key stable even when the display position changes.
+    auto changed = LiveParameters{record.parameterIndex, instance, def->hash, std::move(packed.floats), impl.editRevision + 1};
+    const auto existing = std::ranges::find(updates, record.parameterIndex, &LiveParameters::index);
     if (existing != updates.end()) *existing = std::move(changed);
     else updates.push_back(std::move(changed));
     dirty = true;
@@ -943,7 +965,6 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
   auto sectionEnabled = true;
   const auto nodeCount = yyjson_arr_size(pipelineValue);
   implementation->records.resize(nodeCount);
-  implementation->editableInstances.resize(nodeCount);
   implementation->appliedEdits.resize(nodeCount);
   for (auto index = std::size_t{0}; index < nodeCount; ++index) {
     co_await preparationCheckpoint(cancellation);
@@ -1220,7 +1241,6 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
     record.route = {0, inputBus, outputBus, channelSpec};
     if (generatedAssetDsp) {
       record.replaceable = !definition->structured.present && (!bassManagement || bassConfig.linear);
-      record.filterDelay = generatedAsset.filterDelaySamples;
       record.parameters = packed.floats;
       record.info = assetInfo;
     }
@@ -1302,7 +1322,7 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
           co_return fail(nodeError(index, "SFZ Event analysis initialization failed"), std::move(warnings));
       }
     }
-    if (supportsLiveParameters(node.name)) implementation->editableInstances[index] = instance;
+    record.parameterIndex = index;
     record.route.instance = instance;
     activeNodes.push_back(record.route);
     entry.state = PresetEntryState::enabled;
@@ -1338,6 +1358,77 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
           .cachedAssetCount = cachedAssetCount, .error = {}};
 }
 
+// A bus change does not identify a new effect. Every other normalized field
+// (including channel selection, enabled state and asset IDs) must still match.
+static bool sameEffect(yyjson_val *left, yyjson_val *right) {
+  const auto subset = [](yyjson_val *source, yyjson_val *target) {
+    auto it = yyjson_obj_iter_with(source);
+    while (auto *key = yyjson_obj_iter_next(&it)) {
+      if (yyjson_equals_str(key, "ib") || yyjson_equals_str(key, "ob")) continue;
+      auto *other = yyjson_obj_getn(target, yyjson_get_str(key), yyjson_get_len(key));
+      if (!other || !yyjson_equals(yyjson_obj_iter_get_val(key), other)) return false;
+    }
+    return true;
+  };
+  return subset(left, right) && subset(right, left);
+}
+
+bool DspPipelineEdit::Data::matchRoutes(yyjson_val *before, yyjson_val *after) {
+  if (routes.empty() || routes.size() > kMaximumInstances) return false;
+  auto used = std::array<bool, kMaximumInstances>{};
+  auto nodes = std::vector<ActiveNode>{};
+  for (auto i = std::size_t{}; i < routes.size(); ++i) {
+    auto *node = yyjson_arr_get(after, i);
+    if (!routes[i].instance) {
+      if (!yyjson_equals(yyjson_arr_get(before, i), node)) return false;
+      order.push_back(i);
+      nodes.push_back(routes[i]);
+      continue;
+    }
+    auto match = SIZE_MAX;
+    for (auto j = std::size_t{}; j < routes.size(); ++j) {
+      if (!routes[j].instance || !sameEffect(yyjson_arr_get(before, j), node)) continue;
+      if (match != SIZE_MAX) return false;
+      match = j;
+    }
+    if (match == SIZE_MAX || used[match]) return false;
+    used[match] = true;
+    auto route = routes[match];
+    if (!parseBus(yyjson_obj_get(node, "ib"), route.inputBus) ||
+        !parseBus(yyjson_obj_get(node, "ob"), route.outputBus)) return false;
+    order.push_back(match);
+    nodes.push_back(route);
+  }
+  routes = std::move(nodes);
+  return true;
+}
+
+// A stale plan never changes the engine. Re-capture the actual kernel latencies
+// and rebuild the delay lines once before falling back to a fresh pipeline.
+bool DspPipeline::Impl::publishRoute(DspOwner owner, std::span<const std::uint8_t> descriptor,
+                                     cardio::cancellation cancellation) {
+  const auto &api = *dspBackendApi(*backend).live;
+  const auto change = std::unique_ptr<pipetune_route_change, decltype(api.deleteRoute)>(
+      api.newRoute(), api.deleteRoute);
+  if (!change) return false;
+  for (auto attempt = 0; attempt < 2; ++attempt) {
+    auto status = et_status{ET_ERR_STATE};
+    if (!owner.run([&] {
+          status = api.captureRoute(engine, change.get(), descriptor.data(), descriptor.size());
+        }) || status != ET_OK || api.prepareRoute(change.get()) != ET_OK) return false;
+    cancellation.throw_if_cancellation_requested();
+    if (!owner.run([&] {
+          auto gate = std::uint32_t{};
+          status = api.publishRoute(engine, change.get(), &gate);
+          if (status != ET_OK) return;
+          if (gate && rendered) transition.start(0, fadeFrames());
+          latencyFrames.store(api.pipelineLatency(engine), std::memory_order_release);
+        })) return false;
+    if (status != ET_ERR_STATE) return status == ET_OK;
+  }
+  return false;
+}
+
 cardio::promise<bool> DspPipelineEdit::prepare(std::shared_ptr<const std::string> recipe,
     std::filesystem::path path, cardio::cancellation cancellation) {
   if (!data_) co_return false;
@@ -1354,7 +1445,16 @@ cardio::promise<bool> DspPipelineEdit::prepare(std::shared_ptr<const std::string
     const auto original = JsonDocument(yyjson_read(before.data(), before.size(), 0));
     const auto proposed = JsonDocument(yyjson_read(after.data(), after.size(), 0));
     auto *oldList = yyjson_doc_get_root(original.get()), *newList = yyjson_doc_get_root(proposed.get());
-    if (yyjson_arr_size(oldList) != yyjson_arr_size(newList)) co_return false;
+    if (yyjson_arr_size(oldList) != yyjson_arr_size(newList) ||
+        yyjson_arr_size(newList) != edit.routes.size()) co_return false;
+    if (edit.options.inferChannelsFromPreset) {
+      const auto layout = inferPresetChannelLayout(newList);
+      if (layout.processingChannels != edit.options.maxChannels ||
+          layout.outputChannels != edit.outputs) co_return false;
+    }
+    auto changes = std::size_t{};
+    auto dependenciesChanged = false;
+    auto parametersOnly = true;
     for (auto index = std::size_t{0}; index < edit.snapshots.size(); ++index) {
       auto *oldNode = yyjson_arr_get(oldList, index), *newNode = yyjson_arr_get(newList, index);
       auto changed = !yyjson_equals(oldNode, newNode);
@@ -1363,27 +1463,39 @@ cardio::promise<bool> DspPipelineEdit::prepare(std::shared_ptr<const std::string
           const auto reservation = AssetMemoryReservation(128 * 1024, edit.context.assetMemoryBytes);
           co_await verifyAssetSnapshots(edit.snapshots[index], cancellation);
         } catch (const cardio::canceled_exception &) { throw; }
-        catch (const std::exception &) { changed = true; }
+        catch (const std::exception &) { changed = dependenciesChanged = true; }
       }
       if (!changed) continue;
-      if (edit.index != SIZE_MAX || !edit.replaceable[index])
-        co_return false;
+      ++changes;
+      edit.index = index;
+      if (!supportsLiveParameters(yyjson_get_str(yyjson_obj_get(newNode, "nm"))) ||
+          !yyjson_equals(yyjson_obj_get(newNode, "nm"), yyjson_obj_get(oldNode, "nm")) ||
+          sameEffect(oldNode, newNode)) parametersOnly = false;
+    }
+    if (parametersOnly) {
+      // This also handles a restored file with exactly the original digest.
+      edit.index = SIZE_MAX;
+    } else if (changes == 1 && edit.replaceable[edit.index] &&
+               (!sameEffect(yyjson_arr_get(oldList, edit.index), yyjson_arr_get(newList, edit.index)) ||
+                dependenciesChanged)) {
+      auto *oldNode = yyjson_arr_get(oldList, edit.index), *newNode = yyjson_arr_get(newList, edit.index);
       for (const auto *key : {"nm", "en", "ib", "ob", "ch"}) {
         auto *left = yyjson_obj_get(oldNode, key), *right = yyjson_obj_get(newNode, key);
         if (left != right && (!left || !right || !yyjson_equals(left, right))) co_return false;
       }
-      edit.index = index;
-    }
-    if (edit.index == SIZE_MAX) co_return false;
-    const auto result = std::move(co_await build(recipe, edit.options, edit.backend, edit.context, cancellation, &edit));
-    if (!result.error.empty() || !edit.candidate ||
-        edit.candidate->presetEntries[edit.index].state != PresetEntryState::enabled) co_return false;
+      for (auto i = std::size_t{}; i < edit.routes.size(); ++i)
+        if (i != edit.index && yyjson_equals(oldNode, yyjson_arr_get(oldList, i))) co_return false;
+      const auto result = std::move(co_await build(recipe, edit.options, edit.backend, edit.context, cancellation, &edit));
+      if (!result.error.empty() || !edit.candidate ||
+          edit.candidate->presetEntries[edit.index].state != PresetEntryState::enabled) co_return false;
+    } else if (dependenciesChanged || !edit.matchRoutes(oldList, newList)) co_return false;
     if (reload) {
       const auto latest = std::move(co_await readAssetFile(path, kMaximumPresetBytes, cancellation));
       if (latest.size() != recipe->size() ||
           !std::equal(latest.begin(), latest.end(), reinterpret_cast<const std::uint8_t *>(recipe->data())))
         co_return false;
     }
+    edit.proposed = std::move(recipe);
     co_return true;
   } catch (const cardio::canceled_exception &) { throw; }
   catch (const std::exception &) {
@@ -1393,13 +1505,32 @@ cardio::promise<bool> DspPipelineEdit::prepare(std::shared_ptr<const std::string
 }
 
 bool DspPipelineEdit::commit(DspPipelineSlot &slot, DspOwner owner, cardio::cancellation cancellation) {
-  if (!data_ || !data_->candidate || slot.stagedPrevious_ ||
+  if (!data_ || !data_->proposed || slot.stagedPrevious_ ||
       slot.activationSequence_.load() != data_->sequence) return false;
   auto &edit = *data_;
   auto &live = *slot.current_->implementation_;
+  if (live.presetRecipe != edit.original || live.backend != edit.backend) return false;
+  cancellation.throw_if_cancellation_requested();
+  if (!edit.order.empty()) {
+    auto active = std::vector<ActiveNode>{};
+    for (const auto &route : edit.routes) if (route.instance) active.push_back(route);
+    const auto descriptor = buildDescriptor(active);
+    auto records = std::vector<InstanceRecord>(edit.order.size());
+    auto entries = std::vector<PresetEntry>(edit.order.size());
+    if (!live.publishRoute(owner, descriptor, cancellation)) return false;
+    for (auto i = std::size_t{}; i < edit.order.size(); ++i) {
+      records[i] = std::move(live.records[edit.order[i]]);
+      records[i].route = edit.routes[i];
+      entries[i] = std::move(live.presetEntries[edit.order[i]]);
+    }
+    live.records = std::move(records);
+    live.presetEntries = std::move(entries);
+    live.presetRecipe = edit.proposed;
+    return true;
+  }
+  if (!edit.candidate) return slot.updateParameters(edit.proposed);
   auto &next = *edit.candidate;
-  if (live.presetRecipe != edit.original || live.backend != edit.backend ||
-      next.maxChannels != live.maxChannels || next.outputChannelCount != live.outputChannelCount) return false;
+  if (next.maxChannels != live.maxChannels || next.outputChannelCount != live.outputChannelCount) return false;
   auto &previous = live.records[edit.index];
   auto &replacement = next.records[edit.index];
   const auto instance = previous.route.instance;
@@ -1407,11 +1538,7 @@ bool DspPipelineEdit::commit(DspPipelineSlot &slot, DspOwner owner, cardio::canc
   const auto *definition = findDspByDisplayName(name);
   const auto changedParameters = previous.parameters != replacement.parameters;
   if (!instance || !definition || !replacement.replaceable ||
-      (name == "SoundFont Note Player" && changedParameters) ||
-      previous.filterDelay != replacement.filterDelay ||
-      (previous.filterDelay && (!previous.info.byte_size != !replacement.info.byte_size)) ||
-      previous.info.head_block != replacement.info.head_block ||
-      std::max(1u, previous.info.rate_divider) != std::max(1u, replacement.info.rate_divider)) return false;
+      (name == "SoundFont Note Player" && changedParameters)) return false;
   auto files = std::vector<std::filesystem::path>{};
   for (auto i = std::size_t{0}; i < live.records.size(); ++i)
     for (const auto &file : (i == edit.index ? replacement : live.records[i]).files)
@@ -1458,6 +1585,10 @@ bool DspPipelineEdit::commit(DspPipelineSlot &slot, DspOwner owner, cardio::canc
         }) || status != ET_OK) return false;
   }
   if (state != (clear ? ET_ASSET_STATE_NONE : ET_ASSET_STATE_ACTIVE)) return false;
+  // The bank has been accepted. Reconcile the actual active latency even
+  // when shutdown is requested after that point.
+  if (!live.publishRoute(owner, {}, {})) return false;
+  replacement.parameterIndex = previous.parameterIndex;
   replacement.route.instance = instance;
   std::swap(previous, replacement);
   live.presetEntries[edit.index] = std::move(next.presetEntries[edit.index]);
