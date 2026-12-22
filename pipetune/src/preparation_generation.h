@@ -32,9 +32,9 @@ struct PreparationGeneration {
 
   /** Invalidates any outstanding candidate without changing the active pipeline. */
   void invalidate() {
+    active.store(0, std::memory_order_release);
     source.load()->cancel();
     ++generation;
-    active.store(0, std::memory_order_release);
   }
 
   /** Permanently rejects preparation and cancels its current owner; callable from any non-audio thread. */
@@ -53,6 +53,12 @@ struct PreparationGeneration {
   void finish(const PreparationTicket &ticket) {
     auto expected = ticket.generation;
     active.compare_exchange_strong(expected, 0, std::memory_order_acq_rel);
+  }
+
+  /** Checks a publication token on the audio owner without accessing the cancellation mutex. */
+  bool owns(std::uint64_t expected) const noexcept {
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<bool>::is_always_lock_free);
+    return expected && !stopped.load() && active.load(std::memory_order_acquire) == expected;
   }
 
   /** Reports whether preparation is still pending. */

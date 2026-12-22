@@ -1416,8 +1416,7 @@ bool DspPipeline::Impl::publishRoute(DspOwner owner, std::span<const std::uint8_
     if (!owner.run([&] {
           status = api.captureRoute(engine, change.get(), descriptor.data(), descriptor.size());
         }) || status != ET_OK || api.prepareRoute(change.get()) != ET_OK) return false;
-    cancellation.throw_if_cancellation_requested();
-    if (!owner.run([&] {
+    if (!owner.publish(cancellation, [&] {
           auto gate = std::uint32_t{};
           status = api.publishRoute(engine, change.get(), &gate);
           if (status != ET_OK) return;
@@ -1557,8 +1556,7 @@ bool DspPipelineEdit::commit(DspPipelineSlot &slot, DspOwner owner, cardio::canc
   const auto channels = replacement.info.processing_channels;
   auto scratch = std::vector<float>(channels * live.maxFrames);
   auto state = std::uint32_t{};
-  cancellation.throw_if_cancellation_requested();
-  if (!owner.run([&] {
+  if (!owner.publish(cancellation, [&] {
         // Bass Management and FIR kernels validate the bank against staged
         // parameters. Keep both calls in the same owner turn and restore the
         // old values if the bank cannot be published.
@@ -1587,6 +1585,7 @@ bool DspPipelineEdit::commit(DspPipelineSlot &slot, DspOwner owner, cardio::canc
   if (state != (clear ? ET_ASSET_STATE_NONE : ET_ASSET_STATE_ACTIVE)) return false;
   // The bank has been accepted. Reconcile the actual active latency even
   // when shutdown is requested after that point.
+  owner.requests = nullptr;
   if (!live.publishRoute(owner, {}, {})) return false;
   replacement.parameterIndex = previous.parameterIndex;
   replacement.route.instance = instance;

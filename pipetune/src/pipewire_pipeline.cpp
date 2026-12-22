@@ -3048,7 +3048,9 @@ static cardio::promise<PresetActivationResult> activatePreset(
   if (edit && co_await edit->prepare(recipe, presetPath, cancel)) {
     pipelineLock.lock();
     if (!runtime.preparationGeneration.current(preparation.ticket)) throw cardio::canceled_exception();
-    updated = edit->commit(runtime.pipeline, {&runtime, invokeDspOwner}, cancel);
+    const auto owner = DspOwner{&runtime, invokeDspOwner, &runtime.preparationGeneration,
+                                preparation.ticket.generation};
+    updated = edit->commit(runtime.pipeline, owner, cancel);
     if (updated) {
       auto index = std::size_t{};
       for (const auto &entry : runtime.pipeline.presetEntries()) {

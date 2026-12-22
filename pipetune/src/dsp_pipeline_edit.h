@@ -7,6 +7,7 @@
 #define PIPETUNE_DSP_PIPELINE_EDIT_H
 
 #include "dsp_pipeline_slot.h"
+#include "preparation_generation.h"
 
 namespace pipetune {
 
@@ -16,6 +17,9 @@ struct DspOwner {
   void *context = nullptr; /**< Host connection, unused for single-threaded drivers. */
   bool (*dispatch)(void *, Task, void *) = nullptr; /**< Runs a task between blocks and returns after completion. */
 
+  const PreparationGeneration *requests = nullptr; /**< Intent shared with shutdown and the control thread. */
+  std::uint64_t generation = 0; /**< Intent that authorized the publication. */
+
   /** Executes a bounded operation on the owner, or directly when already exclusive. */
   template<class Operation>
   bool run(Operation operation) const {
@@ -24,6 +28,26 @@ struct DspOwner {
       return true;
     }
     return dispatch(context, [](void *data) noexcept { (*static_cast<Operation *>(data))(); }, &operation);
+  }
+
+  /**
+   * Checks cancellation at the actual publication boundary. Only the control
+   * thread accesses cardio's cancellation state, which uses a mutex.
+   * @param cancellation Superseding intent or shutdown.
+   * @param operation Allocation-free engine publication.
+   * @return Whether control successfully handed the operation to the owner.
+   * @throws cardio::canceled_exception When canceled before the owner starts.
+   */
+  template<class Operation>
+  bool publish(cardio::cancellation cancellation, Operation operation) const {
+    cancellation.throw_if_cancellation_requested();
+    auto superseded = false;
+    const auto dispatched = run([&] {
+      superseded = requests && !requests->owns(generation);
+      if (!superseded) operation();
+    });
+    if (superseded) throw cardio::canceled_exception();
+    return dispatched;
   }
 };
 

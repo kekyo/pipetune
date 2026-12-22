@@ -187,6 +187,14 @@ int main(int argc, char **argv) {
   for (const auto &backend : backends) {
     if (!check(backend != nullptr, "the scalar backend must be available")) continue;
     const auto &api = pipetune::dspBackendApi(*backend);
+    auto incomplete = *api.live;
+    auto candidate = api;
+    candidate.live = &incomplete;
+    incomplete.applyAsset = nullptr;
+    check(!candidate.hasLiveEngine(), "reject a native table missing asset publication");
+    incomplete = *api.live;
+    incomplete.publishRoute = nullptr;
+    check(!candidate.hasLiveEngine(), "reject a native table missing routing publication");
     testLiveReverb(*api.live);
     testAnalyzerParameters(api);
     testMatrixReset(api);

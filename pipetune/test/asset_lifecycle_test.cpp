@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -329,6 +330,87 @@ static bool testLiveCompensation(const std::filesystem::path &directory) {
       }
     }
     if (!check(peaks[0] == 1 && peaks[1] == 1, "both channels must reach the merge once")) return false;
+  }
+  return true;
+}
+
+static bool testInterruptedEdits(const std::filesystem::path &directory) {
+  const auto path = writeSharedIrPreset(directory);
+  auto id = std::string{};
+  for (const auto &file : std::filesystem::directory_iterator(directory / "ir-library"))
+    if (file.path().extension() == ".wav") id = file.path().stem().string();
+  const auto chain = [&](int delay) {
+    return std::make_shared<const std::string>(
+        R"([{"nm":"IR Reverb","cr":"full","de":false,"dw":0,"ir":")" + id +
+        R"(","lt":)" + std::to_string(delay) + R"(},{"nm":"Volume","vl":0}])");
+  };
+  std::ofstream(path) << *chain(0);
+  const auto context = pipetune::PipelineLoadContext{directory / "measurements", directory};
+  auto loaded = pipetune::loadDspPipeline(path, {48000, 2, 128}, context);
+  if (!check(loaded.pipeline != nullptr, loaded.error.c_str())) return false;
+  auto slot = pipetune::DspPipelineSlot(std::move(loaded.pipeline));
+  const auto original = slot.recipe();
+  const auto prepare = [&](pipetune::DspPipelineEdit &edit, int delay) {
+    return pipetune::runPreparation<bool>([&] { return edit.prepare(chain(delay), {}, {}); });
+  };
+  // The request can be canceled while control is waiting for the owner.
+  struct Stop {
+    pipetune::PreparationGeneration requests;
+    unsigned turn = 0;
+  };
+  auto stop = Stop{};
+  const auto ticket = stop.requests.begin();
+  const auto owner = pipetune::DspOwner{&stop, [](void *context, pipetune::DspOwner::Task task, void *data) {
+    auto &state = *static_cast<Stop *>(context);
+    if (++state.turn == 2) state.requests.shutdown();
+    task(data);
+    return true;
+  }, &stop.requests, ticket.generation};
+  auto interrupted = pipetune::DspPipelineEdit(slot);
+  if (!check(prepare(interrupted, 256), "prepare the interrupted edit")) return false;
+  try {
+    interrupted.commit(slot, owner, ticket.source.get_cancellation());
+    return check(false, "shutdown at the publication boundary must cancel an already prepared edit");
+  } catch (const cardio::canceled_exception &) {}
+  if (!check(slot.recipe() == original && slot.activeLatencyFrames() == 0,
+             "shutdown before publication must keep the original latency and recipe")) return false;
+
+  auto stale = pipetune::DspPipelineEdit(slot);
+  if (!check(prepare(stale, 256), "prepare before a device transition")) return false;
+  auto replacement = pipetune::loadDspPipeline(path, {96000, 2, 128}, context);
+  if (!check(replacement.pipeline != nullptr, replacement.error.c_str())) return false;
+  slot.stageReplacement(std::move(replacement.pipeline));
+  auto staged = pipetune::DspPipelineEdit(slot);
+  if (!check(!prepare(staged, 128), "do not edit a staged device configuration")) return false;
+  slot.rollbackStaged();
+  if (!check(!stale.commit(slot, {}, {}), "an edit must not cross a rolled back rate transition")) return false;
+
+  auto audio = std::array<float, 256>{};
+  const auto policy = pipetune::DspIdlePolicy{100};
+  for (auto block = 0; block < 45; ++block)
+    slot.processWithIdle(audio, 2, 128, block / 375.0, policy);
+  if (!check(slot.processWithIdle(audio, 2, 128, 1, policy).activity == pipetune::DspActivity::sleeping,
+             "suspend DSP before applying an edit")) return false;
+  auto older = pipetune::DspPipelineEdit(slot), newer = pipetune::DspPipelineEdit(slot);
+  if (!check(prepare(older, 512) && prepare(newer, 256) && newer.commit(slot, {}, {}) &&
+             !older.commit(slot, {}, {}) && slot.activeLatencyFrames() == 256 &&
+             slot.processWithIdle(audio, 2, 128, 2, policy).activity == pipetune::DspActivity::sleeping,
+             "only the latest sleeping edit may be heard on wake")) return false;
+  slot.setMasterBypass(true);
+  auto bypassed = pipetune::DspPipelineEdit(slot);
+  audio[0] = 1;
+  if (!check(prepare(bypassed, 128) && bypassed.commit(slot, {}, {}) &&
+             slot.processWithIdle(audio, 2, 128, 3, policy).activity == pipetune::DspActivity::bypassed &&
+             audio[0] == 1 && *slot.recipe() == *chain(128) && slot.activeLatencyFrames() == 128,
+             "a stopped edit must finish without waking or canceling bypass")) return false;
+  slot.setMasterBypass(false);
+  for (auto block = 0; block < 20; ++block) {
+    audio.fill(0);
+    if (block == 0 || block == 17) audio[0] = 1;
+    if (!check(slot.processWithIdle(audio, 2, 128, 4 + block / 375.0, policy).status == pipetune::ProcessStatus::ok,
+               "resume the last accepted edit")) return false;
+    if (block >= 17 && !check((std::abs(audio[0]) > 0.1) == (block == 18),
+                              "wake must use the final 128-frame IR exactly once")) return false;
   }
   return true;
 }
@@ -768,17 +850,61 @@ static bool testPreparationTermination() {
       "termination must cancel and drain a suspended preparation without a running PipeWire loop");
 }
 
+// Run each mode in a fresh process so an external peak RSS measurement
+// includes the original engine and the overlapping replacement storage.
+static bool measureEdit(const std::filesystem::path &directory, bool incremental) {
+  const auto path = writeSharedIrPreset(directory);
+  auto id = std::string{};
+  for (const auto &file : std::filesystem::directory_iterator(directory / "ir-library"))
+    if (file.path().extension() == ".wav") id = file.path().stem().string();
+  const auto write = [&](int latency) {
+    std::ofstream(path) << R"([{"nm":"FDN Reverb","rt":2,"md":0},)"
+        R"({"nm":"Headphone EQ","ga2":6,"tp":8192,"lt":0},)"
+        R"({"nm":"5Band FIR PEQ","pm":"min","tp":8192,"f2":1000,"g2":6,"e2":true,"lt":"0"},)"
+        R"({"nm":"IR Reverb","cr":"full","lt":)" << latency << R"(,"ir":")" << id << R"("}])";
+  };
+  const auto context = pipetune::PipelineLoadContext{directory / "measurements", directory};
+  const auto options = pipetune::PipelineBuildOptions{48000, 2, 128};
+  const auto backend = pipetune::loadDspBackend(pipetune::DspBackendKind::scalar);
+  write(128);
+  auto first = pipetune::loadDspPipeline(path, options, backend.backend, context);
+  if (!check(first.pipeline && first.pipeline->activePluginCount() == 4, first.error.c_str())) return false;
+  auto slot = pipetune::DspPipelineSlot(std::move(first.pipeline));
+  auto pcm = std::array<float, 256>{};
+  for (auto block = 0u; block < 128; ++block)
+    if (slot.process(pcm, 2, 128, block / 375.0) != pipetune::ProcessStatus::ok) return false;
+  write(256);
+  const auto begin = std::chrono::steady_clock::now();
+  if (incremental) {
+    auto edit = pipetune::DspPipelineEdit(slot);
+    if (!pipetune::runPreparation<bool>([&] { return edit.prepare({}, path, {}); }) ||
+        !edit.commit(slot, {}, {})) return false;
+  } else {
+    auto second = pipetune::loadDspPipeline(path, options, backend.backend, context);
+    if (!check(second.pipeline != nullptr, second.error.c_str())) return false;
+    slot.replace(std::move(second.pipeline));
+  }
+  const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin);
+  std::cout << (incremental ? "live" : "full") << " " << elapsed.count() << " ms\n";
+  return check(slot.activeLatencyFrames() == 256, "measurement must activate the requested IR");
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && std::string_view(argv[1]) == "--termination-child") return runTerminationChild(std::stoi(argv[2]));
-  if (!testPreparationTermination()) return 1;
   const auto directory = std::filesystem::temp_directory_path() /
       ("pipetune-asset-lifecycle-" + std::to_string(getpid()));
   std::filesystem::create_directories(directory);
+  if (argc == 2 && (std::string_view(argv[1]) == "--measure-live" || std::string_view(argv[1]) == "--measure-full")) {
+    const auto success = measureEdit(directory, std::string_view(argv[1]) == "--measure-live");
+    std::filesystem::remove_all(directory);
+    return success ? 0 : 1;
+  }
+  if (!testPreparationTermination()) return 1;
   const auto diagnostics = testPreparationDiagnostics(directory);
   const auto dependencies = testFailedDependencies(directory);
   const auto publication = testPublishedDiagnostics();
   const auto sharing = testSharedPreparation(directory) && testIrEditPreservesTail(directory / "edit") &&
-      testLiveCompensation(directory / "latency");
+      testLiveCompensation(directory / "latency") && testInterruptedEdits(directory / "interrupt");
   const auto sfzSharing = testSharedSfzPreparation(directory);
   const auto reservations = testCombinedReservations() && testFilterEdits(directory / "filters");
   auto asynchronous = true;
