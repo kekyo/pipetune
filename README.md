@@ -30,7 +30,7 @@ you can then immediately apply them in PipeTune to apply effects to all Linux so
 - You can load EffeTune preset files to apply a DSP pipeline to the audio output of the entire Linux system.
 - Loads standard and legacy EffeTune preset files with the `.effetune_preset` extension
   and applies the DSP pipeline to desktop audio.
-- Uses the native EffeTune 2.21.0 DSP engine, including the master gain saved by 15Band PEQ.
+- Uses the native EffeTune 2.21.0 DSP engine.
 - [Just Intonation](docs/en/details.md#just-intonation) adjusts chords toward pure intervals in the key of the song.
   It works at DSP rates of 48 and 96 kHz and adds about 124 ms of latency.
 - Changing the recording mode in [MD Simulator](docs/en/details.md#md-simulator) during playback also adjusts the timing of the other channels.
@@ -764,6 +764,10 @@ See [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html).
 
 ## History
 
+- 2.21.0
+  - Updated the DSP engine to EffeTune 2.21.0. [Just Intonation](./docs/en/details.md#just-intonation) tunes chords toward pure intervals in the key saved in the preset. At DSP sample rates other than 48 or 96 kHz, PipeTune skips this effect and keeps playing.
+  - PipeTune now keeps channels in sync when you change the recording mode in [MD Simulator](./docs/en/details.md#md-simulator) or switch Just Intonation on or off during playback.
+  - You can now remotely edit supported effects on either side of [VST 3 or Audio Unit plug-ins](./docs/en/details.md#presets-with-vst-3-or-audio-unit-plug-ins). PipeTune skips the external plug-ins and keeps their saved state on the host.
 - 2.20.0
   - Updated the DSP engine to EffeTune 2.20.0. Effects with no [channel selection](./docs/en/details.md#effect-channels) now process the first two channels, or the only channel in mono mode.
   - During [remote DSP editing](#editing-dsp-from-another-device-experimental), PipeTune can now preserve echoes and reverb tails in unchanged effects when you reorder the chain or replace a single impulse response, filter, or SFZ instrument.
