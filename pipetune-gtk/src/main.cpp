@@ -70,8 +70,13 @@ constexpr auto kStatusArtworkSize = int{48};
 constexpr auto kActionLogCapacity = std::size_t{500};
 constexpr auto kDspLoadStatusId = std::string_view{"dsp.load"};
 
-struct StatusRowWidgets {
-  GtkWidget *text;
+struct StatusSectionWidgets {
+  GtkWidget *expander;
+  GtkWidget *badge;
+  GtkWidget *count;
+  std::map<std::string, GtkWidget *> values = {};
+  std::size_t warnings = 0;
+  std::size_t errors = 0;
 };
 
 struct OutputChannelWidgets {
@@ -161,7 +166,7 @@ struct GtkRuntime {
   std::vector<std::string> rateEnforcementChoices;
   std::vector<DspBackendChoice> dspBackendChoices;
   std::uint32_t dspIdleTimeoutSelectionMilliseconds;
-  std::map<std::string, StatusRowWidgets> statusRows;
+  std::map<std::string, StatusSectionWidgets> statusSections;
   StatusLevelMeterWidgets statusLoadMeter;
   ActionLog actionLog;
   ActionLogFilter logFilter;
@@ -397,19 +402,7 @@ static void assignDynamicAccessibleId(GtkWidget *widget,
 #endif
 }
 
-static GtkWidget *createStatusSectionRow(const StatusSection &section) {
-  auto *row = gtk_list_box_row_new();
-  gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(row), FALSE);
-  gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), FALSE);
-  auto *label = gtk_label_new(section.label.c_str());
-  gtk_label_set_xalign(GTK_LABEL(label), 0.0F);
-  addStyleClass(label, "status-section");
-  gtk_container_add(GTK_CONTAINER(row), label);
-  return row;
-}
-
-static StatusRowWidgets createStatusItemRow(const StatusItem &item,
-                                            GtkWidget **rowOut) {
+static GtkWidget *createStatusItemRow(GtkWidget *list, const StatusItem &item) {
   auto *row = gtk_list_box_row_new();
   gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(row), FALSE);
   gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), FALSE);
@@ -431,12 +424,53 @@ static StatusRowWidgets createStatusItemRow(const StatusItem &item,
   gtk_container_add(GTK_CONTAINER(row), box);
   const auto statusId = accessibleStatusId(item.id);
   assignDynamicAccessibleId(text, statusId);
-  *rowOut = row;
-  return {.text = text};
+  gtk_list_box_insert(GTK_LIST_BOX(list), row, -1);
+  return text;
+}
+
+static StatusSectionWidgets createStatusSection(const StatusSection &section) {
+  auto *expander = gtk_expander_new(nullptr);
+  addStyleClass(expander, "status-section");
+  assignDynamicAccessibleId(expander, "status-section-" + section.id);
+  atk_object_set_name(gtk_widget_get_accessible(expander), section.label.c_str());
+  gtk_expander_set_expanded(GTK_EXPANDER(expander),
+      section.id == "system" || section.id == "live-configuration");
+
+  auto *heading = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  auto *title = gtk_label_new(section.label.c_str());
+  gtk_label_set_xalign(GTK_LABEL(title), 0.0F);
+  gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_END);
+  gtk_box_pack_start(GTK_BOX(heading), title, TRUE, TRUE, 0);
+  auto *badge = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+  auto *count = gtk_label_new("");
+  auto *icon = gtk_image_new_from_icon_name("dialog-warning-symbolic", GTK_ICON_SIZE_MENU);
+  gtk_box_pack_start(GTK_BOX(badge), icon, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(badge), count, FALSE, FALSE, 0);
+  gtk_widget_show(icon);
+  gtk_widget_show(count);
+  gtk_widget_set_no_show_all(badge, TRUE);
+  gtk_box_pack_end(GTK_BOX(heading), badge, FALSE, FALSE, 0);
+  // GtkExpander limits the entire clickable title to the label's natural
+  // width. Request the available row without raising the page's minimum.
+  auto *widthBin = createStatusWidthBin(0, G_MAXSHORT);
+  gtk_container_add(GTK_CONTAINER(widthBin), heading);
+  gtk_expander_set_label_widget(GTK_EXPANDER(expander), widthBin);
+
+  auto *list = gtk_list_box_new();
+  gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
+  addStyleClass(list, "status-list");
+  gtk_container_add(GTK_CONTAINER(expander), list);
+  auto widgets = StatusSectionWidgets{expander, badge, count};
+  for (const auto &item : section.items) {
+    if (item.id != kDspLoadStatusId) {
+      widgets.values.emplace(item.id, createStatusItemRow(list, item));
+    }
+  }
+  return widgets;
 }
 
 static void initializeStatusRows(GtkRuntime *runtime) {
-  runtime->statusRows.clear();
+  runtime->statusSections.clear();
   runtime->statusLoadMeter = createStatusLevelMeter();
   gtk_box_pack_start(GTK_BOX(runtime->ui.statusLoadMeterBox),
                      runtime->statusLoadMeter.root, TRUE, TRUE, 0);
@@ -446,17 +480,9 @@ static void initializeStatusRows(GtkRuntime *runtime) {
   const auto sections = buildStatusSections(
       runtime->state, runtime->savedConfig, currentUnixMilliseconds());
   for (const auto &section : sections) {
-    auto *heading = createStatusSectionRow(section);
-    gtk_list_box_insert(GTK_LIST_BOX(runtime->ui.statusList), heading, -1);
-    for (const auto &item : section.items) {
-      if (item.id == kDspLoadStatusId) {
-        continue;
-      }
-      auto *row = static_cast<GtkWidget *>(nullptr);
-      auto widgets = createStatusItemRow(item, &row);
-      gtk_list_box_insert(GTK_LIST_BOX(runtime->ui.statusList), row, -1);
-      runtime->statusRows.emplace(item.id, widgets);
-    }
+    auto widgets = createStatusSection(section);
+    gtk_box_pack_start(GTK_BOX(runtime->ui.statusList), widgets.expander, FALSE, TRUE, 0);
+    runtime->statusSections.emplace(section.id, std::move(widgets));
   }
   gtk_widget_show_all(runtime->ui.statusList);
 }
@@ -465,6 +491,22 @@ static void removeStatusSeverityClasses(GtkWidget *widget) {
   auto *context = gtk_widget_get_style_context(widget);
   gtk_style_context_remove_class(context, "status-warning");
   gtk_style_context_remove_class(context, "status-error");
+}
+
+static void renderStatusBadge(StatusSectionWidgets &widgets,
+                              std::size_t warnings, std::size_t errors) {
+  if (widgets.warnings == warnings && widgets.errors == errors) return;
+  widgets.warnings = warnings;
+  widgets.errors = errors;
+  auto summary = std::string{};
+  if (errors) appendDetail(summary, std::string(translate("Errors")) + ": " + std::to_string(errors));
+  if (warnings) appendDetail(summary, std::string(translate("Warnings")) + ": " + std::to_string(warnings));
+  atk_object_set_description(gtk_widget_get_accessible(widgets.expander), summary.c_str());
+  gtk_widget_set_tooltip_text(widgets.badge, summary.empty() ? nullptr : summary.c_str());
+  gtk_label_set_text(GTK_LABEL(widgets.count), std::to_string(warnings + errors).c_str());
+  removeStatusSeverityClasses(widgets.badge);
+  addStyleClass(widgets.badge, errors ? "status-error" : "status-warning");
+  gtk_widget_set_visible(widgets.badge, !summary.empty());
 }
 
 static void renderStatusLoadMeter(GtkRuntime *runtime,
@@ -495,26 +537,28 @@ static void renderStatusRows(GtkRuntime *runtime) {
   const auto sections = buildStatusSections(
       runtime->state, saved, currentUnixMilliseconds());
   for (const auto &section : sections) {
+    auto &widgets = runtime->statusSections.at(section.id);
+    auto warnings = std::size_t{0};
+    auto errors = std::size_t{0};
     for (const auto &item : section.items) {
       if (item.id == kDspLoadStatusId) {
         renderStatusLoadMeter(runtime, item);
         continue;
       }
-      const auto found = runtime->statusRows.find(item.id);
-      if (found == runtime->statusRows.end()) {
-        continue;
-      }
-      auto &widgets = found->second;
-      gtk_label_set_text(GTK_LABEL(widgets.text), item.value.c_str());
+      auto *text = widgets.values.at(item.id);
+      gtk_label_set_text(GTK_LABEL(text), item.value.c_str());
       gtk_widget_set_tooltip_text(
-          widgets.text, item.tooltip.empty() ? nullptr : item.tooltip.c_str());
-      removeStatusSeverityClasses(widgets.text);
+          text, item.tooltip.empty() ? nullptr : item.tooltip.c_str());
+      removeStatusSeverityClasses(text);
       if (item.severity == StatusSeverity::warning) {
-        addStyleClass(widgets.text, "status-warning");
+        ++warnings;
+        addStyleClass(text, "status-warning");
       } else if (item.severity == StatusSeverity::error) {
-        addStyleClass(widgets.text, "status-error");
+        ++errors;
+        addStyleClass(text, "status-error");
       }
     }
+    renderStatusBadge(widgets, warnings, errors);
   }
 }
 
@@ -1494,18 +1538,29 @@ static void renderStatusArtwork(GtkRuntime *runtime) {
                     trayTooltip(runtime->state));
 }
 
+static int outputMeterColumns(const MainWindowUi &ui) {
+  return static_cast<int>(std::max(ui.outputLevelRows.size(), ui.mixedOutputRows.size()));
+}
+
 static void render(GtkRuntime *runtime) {
   if (runtime == nullptr || runtime->ui.window == nullptr) {
     return;
   }
   renderStatusArtwork(runtime);
   renderStatusRows(runtime);
+  const auto previousColumns = outputMeterColumns(runtime->ui);
   renderOutputLevels(runtime->ui, runtime->state.runtime.outputConfiguration,
       runtime->state.runtime.outputPeaks,
       runtime->state.connection == ControlConnectionState::connected);
   renderMixedOutputLevels(runtime->ui, runtime->state.runtime.outputConfiguration,
       runtime->state.runtime.mixedOutputPeaks,
       runtime->state.connection == ControlConnectionState::connected);
+  // GTK otherwise reallocates only the overlay whose children changed.
+  if (previousColumns != outputMeterColumns(runtime->ui)) {
+    for (auto *host : {runtime->ui.outputLevelMeters, runtime->ui.mixedOutputMeters}) {
+      gtk_widget_queue_allocate(gtk_widget_get_parent(host));
+    }
+  }
   renderSettingsControls(runtime);
   updateRemoteControlPanel(runtime->remotePanel, runtime->controlClient,
       runtime->state.connection == ControlConnectionState::connected && runtime->state.hasRuntimeStatus
@@ -2837,7 +2892,27 @@ static void scheduleReconnect(GtkRuntime *runtime) {
       kReconnectDelaySeconds, reconnectControl, runtime);
 }
 
+// Overlay children can shrink without imposing their combined label widths
+// on the window. Both rows use the larger channel count for matching columns.
+static gboolean positionOutputMeters(GtkOverlay *overlay, GtkWidget *host,
+                                      GdkRectangle *area, gpointer userData) {
+  const auto &ui = static_cast<GtkRuntime *>(userData)->ui;
+  const auto &rows = host == ui.outputLevelMeters ? ui.outputLevelRows : ui.mixedOutputRows;
+  if (rows.empty()) return FALSE;
+  const auto columns = outputMeterColumns(ui);
+  const auto width = gtk_widget_get_allocated_width(GTK_WIDGET(overlay));
+  const auto height = gtk_widget_get_allocated_height(GTK_WIDGET(overlay));
+  const auto pitch = std::max(1, width / columns);
+  *area = {(width - pitch * columns) / 2, 0, pitch * static_cast<int>(rows.size()), height};
+  for (const auto &row : rows) layoutOutputLevelMeter(row, pitch, height);
+  return TRUE;
+}
+
 static void connectMainWindowSignals(GtkRuntime *runtime) {
+  for (auto *host : {runtime->ui.outputLevelMeters, runtime->ui.mixedOutputMeters}) {
+    g_signal_connect(gtk_widget_get_parent(host), "get-child-position",
+                     G_CALLBACK(positionOutputMeters), runtime);
+  }
   g_signal_connect(runtime->ui.window, "delete-event",
                    G_CALLBACK(onWindowDelete), runtime);
   g_signal_connect(runtime->ui.window, "key-press-event",
@@ -2902,7 +2977,7 @@ static void createMainWindowPresentation(GtkRuntime *runtime) {
 }
 
 static void destroyMainWindowPresentation(GtkRuntime *runtime) noexcept {
-  runtime->statusRows.clear();
+  runtime->statusSections.clear();
   runtime->statusLoadMeter = {};
   destroyRemoteControlPanel(std::exchange(runtime->remotePanel, nullptr));
   destroyMainWindowUi(runtime->ui);
@@ -3288,7 +3363,7 @@ static ApplicationRunResult runApplication(int argc, char **argv) {
       .dspBackendChoices = {},
       .dspIdleTimeoutSelectionMilliseconds =
           pipetune::kDspIdleTimeoutDefaultMilliseconds,
-      .statusRows = {},
+      .statusSections = {},
       .statusLoadMeter = {},
       .actionLog = createActionLog(kActionLogCapacity),
       .logFilter = ActionLogFilter::all,

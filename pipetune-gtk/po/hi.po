@@ -824,6 +824,9 @@ msgstr "स्टार्टअप कॉन्फ़िगरेशन पथ 
 msgid "State"
 msgstr "स्थिति"
 
+msgid "Status"
+msgstr "स्थिति"
+
 msgid "Suggest"
 msgstr "सुझाव"
 

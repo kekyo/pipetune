@@ -828,6 +828,9 @@ msgstr "مسار إعدادات بدء التشغيل غير متاح"
 msgid "State"
 msgstr "الحالة"
 
+msgid "Status"
+msgstr "الحالة"
+
 msgid "Suggest"
 msgstr "اقتراح"
 

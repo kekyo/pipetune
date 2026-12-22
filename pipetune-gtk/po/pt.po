@@ -824,6 +824,9 @@ msgstr "Caminho da configuração de arranque indisponível"
 msgid "State"
 msgstr "Estado"
 
+msgid "Status"
+msgstr "Estado"
+
 msgid "Suggest"
 msgstr "Sugerir"
 

@@ -52,15 +52,21 @@ const getElement = async <Kind extends GtkWidgetKind>(
   return elementOfKind(await getWidget(id), kind);
 };
 
-const waitForLabel = async (id: string, expected: string): Promise<void> => {
-  const label = await getElement(id, 'label');
+// GtkStack exposes only the selected page through AT-SPI. Keep a reference
+// before leaving Status when a test must observe updates during another action.
+const waitForLabel = async (
+  target: string | GtkElementOfKind<'label'>,
+  expected: string
+): Promise<void> => {
+  const label =
+    typeof target === 'string' ? await getElement(target, 'label') : target;
   await toPass(
     async () => {
       expect(await label.text()).toBe(expected);
     },
     {
       timeoutMs: 10_000,
-      message: `${id} did not become ${expected}`,
+      message: `${typeof target === 'string' ? target : 'Observed status'} did not become ${expected}`,
     }
   );
 };
@@ -243,7 +249,20 @@ const toggleOutputDevice = async (savedIndex: number): Promise<void> => {
   ).toggle();
 };
 
-const selectSettingsPage = async (index: number): Promise<void> => {
+const settingsPages = [
+  'status',
+  'processing',
+  'rate',
+  'dsp',
+  'output',
+  'remote',
+  'advanced',
+] as const;
+
+const selectSettingsPage = async (
+  page: (typeof settingsPages)[number]
+): Promise<void> => {
+  const index = settingsPages.indexOf(page);
   const switcher = await getElement('settingsSwitcher', 'container');
   const child = await switcher.childAt(index);
   if (child === undefined) {
@@ -325,11 +344,12 @@ const resizeStatusPaneTo = async (targetWidth: number): Promise<void> => {
   } finally {
     await session.app.input.setMouseButton('left', false);
   }
+  const expectedWidth = Math.max(340, targetWidth);
   await toPass(
     async () => {
-      expect(
-        Math.abs((await statusPane.capture()).bounds.width - targetWidth)
-      ).toBeLessThanOrEqual(5);
+      const bounds = (await statusPane.capture()).bounds;
+      expect(bounds.x).toBe(initialBounds.x);
+      expect(Math.abs(bounds.width - expectedWidth)).toBeLessThanOrEqual(5);
     },
     {
       timeoutMs: 10_000,
@@ -431,10 +451,13 @@ const expectLoadMeterBelowConnectionStatus = async (
 };
 
 const changeRateTo96Khz = async (): Promise<void> => {
-  await selectSettingsPage(1);
+  await selectSettingsPage('rate');
   await selectComboItem('rateCombo', 3);
   await waitForCommands(['set-rate']);
-  await waitForLabel('status-rates-fixed', '96 kHz');
+  await waitForLabel(
+    'transactionStateLabel',
+    'Live preview active · changes are not saved'
+  );
 };
 
 const hideWithKeyboard = async (method: 'escape' | 'close'): Promise<void> => {
@@ -451,10 +474,82 @@ const hideWithKeyboard = async (method: 'escape' | 'close'): Promise<void> => {
 };
 
 describe('PipeTune GTK dialog', () => {
+  it('retains independent status groups and flags new errors while collapsed', async () => {
+    session = await launchPipeTuneGtk();
+    await waitForConnected();
+    const system = await getElement('status-section-system', 'expander');
+    const live = await getElement(
+      'status-section-live-configuration',
+      'expander'
+    );
+    const saved = await getElement(
+      'status-section-saved-configuration',
+      'expander'
+    );
+    const input = await getElement('status-section-input-rates', 'expander');
+    const dsp = await getElement('status-section-dsp-performance', 'expander');
+    const errors = await getElement('status-section-errors', 'expander');
+    for (const section of [system, live])
+      expect(await section.isExpanded()).toBe(true);
+    for (const section of [saved, input, dsp, errors]) {
+      expect(await section.isExpanded()).toBe(false);
+    }
+    expect((await dsp.info()).description).toContain('Warnings: 3');
+    expect((await errors.info()).description).toBe('');
+    await session.publishStatus();
+    await toPass(async () =>
+      expect((await errors.info()).description).toContain('Errors: 1')
+    );
+    expect(await errors.isExpanded()).toBe(false);
+    // The whole header must toggle, including the area past the label.
+    const header = (await errors.capture()).bounds;
+    await (await getElement('mainWindow', 'window')).activate();
+    await session.app.input.moveMouseTo(
+      header.x + header.width - 12,
+      header.y + Math.floor(header.height / 2)
+    );
+    await session.app.input.setMouseButton('left', true);
+    await session.app.input.setMouseButton('left', false);
+    await toPass(async () => expect(await errors.isExpanded()).toBe(true));
+    await waitForLabel('status-errors-configuration', 'E2E manual status 1');
+    await errors.collapse();
+    await system.collapse();
+    await saved.expand();
+    await toPass(async () => {
+      expect(await live.isExpanded()).toBe(true);
+      expect(await saved.isExpanded()).toBe(true);
+      expect(
+        (await (await getWidget('status-saved-preset')).info()).states
+      ).toContain('showing');
+    });
+
+    await selectSettingsPage('processing');
+    await session.publishStatus();
+    await selectSettingsPage('status');
+    expect(await system.isExpanded()).toBe(false);
+    expect(await saved.isExpanded()).toBe(true);
+    await errors.expand();
+    await waitForLabel('status-errors-configuration', 'E2E manual status 2');
+    await hideWithKeyboard('close');
+    await toPass(async () =>
+      expect(await session?.app.getWindowCount()).toBe(0)
+    );
+    await (await session.app.getTrayItem({ id: 'pipetune' })).click();
+    await getWidget('statusList');
+    expect(
+      await (await getElement('status-section-system', 'expander')).isExpanded()
+    ).toBe(false);
+    expect(
+      await (
+        await getElement('status-section-saved-configuration', 'expander')
+      ).isExpanded()
+    ).toBe(true);
+  });
+
   it('uses the preset output width across output modes and clears stale levels', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     const expectPeak = async (
       channel: number,
       db: number | undefined
@@ -481,12 +576,11 @@ describe('PipeTune GTK dialog', () => {
     await expectPeak(2, 20 * Math.log10(0.25));
     const meters = await getElement('outputLevelMeters', 'container');
     expect(await meters.getChildCount()).toBe(2);
-    const mode = await getElement('outputModeCombo', 'comboBox');
+    const load = await getElement('status-dsp-load-meter', 'progressBar');
     await toPass(async () => {
       const meterBounds = (await meters.capture()).bounds;
-      expect(meterBounds.y + meterBounds.height).toBeLessThan(
-        (await mode.capture()).bounds.y
-      );
+      const loadBounds = (await load.capture()).bounds;
+      expect(meterBounds.y).toBeGreaterThan(loadBounds.y + loadBounds.height);
     });
 
     await session.setOutputPeaks([0.5, 0.25, 0.125, 0]);
@@ -535,7 +629,7 @@ describe('PipeTune GTK dialog', () => {
           : { rejectedCommand: undefined }
       );
       await waitForConnected();
-      await selectSettingsPage(3);
+      await selectSettingsPage('output');
       if (physicalWidth === 16) {
         await session.setOutputInventory('wide');
       }
@@ -574,10 +668,91 @@ describe('PipeTune GTK dialog', () => {
     });
   }
 
-  it('records output meter movement and clearing in video', async () => {
+  it('keeps all channels aligned below the load meter even with the action log open', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(3);
+    const window = await getElement('mainWindow', 'window');
+    await window.resizeTo(900, 560);
+    // Drag past the minimum. The first channels must not slide off the window.
+    await resizeStatusPaneTo(250);
+    const pane = await getWidget('persistentStatusPane');
+    const load = await getWidget('status-dsp-load-meter');
+    const dsp = await getWidget('output-level-1');
+    const single = (await dsp.capture()).bounds;
+    await session.setMixedOutputPeaks([0, 0, 0.5, 0.25]);
+    const mixed = await getWidget('mixed-output-level-1');
+    await toPass(async () => {
+      const upper = (await dsp.capture()).bounds;
+      const lower = (await mixed.capture()).bounds;
+      expect(upper.x).toBe(lower.x);
+      expect(upper.height).toBeLessThan(single.height);
+      expect(upper.y + upper.height).toBeLessThan(lower.y);
+    });
+    const peaks = Array.from({ length: 16 }, (_, index) => (index + 1) / 16);
+    // A width change in just one of the two signals must reflow both rows.
+    for (const next of [peaks, [0.25, 0.5]]) {
+      await session.setMixedOutputPeaks(next);
+      const row = await getElement('mixedOutputMeters', 'container');
+      await toPass(async () => {
+        expect(await row.getChildCount()).toBe(next.length);
+        const first = await getWidget('mixed-output-level-1');
+        expect((await dsp.capture()).bounds.x).toBe(
+          (await first.capture()).bounds.x
+        );
+      });
+    }
+    await session.setOutputPeaks(peaks);
+    await session.setMixedOutputPeaks(peaks);
+    await (await getElement('logToggleButton', 'toggleButton')).toggle();
+    const drawer = await getWidget('logDrawer');
+    const footer = await getWidget('dialogFooter');
+    await toPass(async () => {
+      const bounds = (await drawer.capture()).bounds;
+      expect(bounds.height).toBeGreaterThanOrEqual(120);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(
+        (await footer.capture()).bounds.y
+      );
+      expect((await window.bounds()).height).toBe(560);
+    });
+    const area = (await pane.capture()).bounds;
+    const loadBounds = (await load.capture()).bounds;
+    let right = area.x;
+    for (let channel = 1; channel <= 16; channel += 1) {
+      const upper = await getElement(
+        `output-level-${String(channel)}`,
+        'progressBar'
+      );
+      const lower = await getElement(
+        `mixed-output-level-${String(channel)}`,
+        'progressBar'
+      );
+      const a = (await upper.capture()).bounds;
+      const b = (await lower.capture()).bounds;
+      expect(a.x).toBeGreaterThanOrEqual(right);
+      expect(a.x).toBe(b.x);
+      expect(a.width).toBeGreaterThan(0);
+      expect(a.y).toBeGreaterThan(loadBounds.y + loadBounds.height);
+      expect(a.height).toBeGreaterThanOrEqual(30);
+      expect(a.y + a.height).toBeLessThan(b.y);
+      expect(b.height).toBeGreaterThanOrEqual(30);
+      expect(b.y + b.height).toBeLessThanOrEqual(area.y + area.height);
+      expect((await upper.info()).name).toContain(`Ch ${String(channel)}:`);
+      right = a.x + a.width;
+    }
+    expect(right).toBeLessThanOrEqual(area.x + area.width);
+    await (await getElement('logToggleButton', 'toggleButton')).toggle();
+    await session.setMixedOutputPeaks([]);
+    await toPass(async () => {
+      const first = await getWidget('output-level-1');
+      expect((await first.capture()).bounds.height).toBeGreaterThan(
+        single.height / 2
+      );
+    });
+  });
+
+  it('records output meter movement and clearing across page changes in video', async () => {
+    session = await launchPipeTuneGtk();
+    await waitForConnected();
     await session.setMixedOutputPeaks([0, 0]);
     const window = await getElement('mainWindow', 'window');
     await window.resizeTo(1200, 930);
@@ -657,11 +832,14 @@ describe('PipeTune GTK dialog', () => {
     try {
       // Wait for encoded frames of each confirmed state, rather than sleeping
       // for an assumed draw interval on fast or emulated test environments.
-      for (const peaks of [
+      for (const [step, peaks] of [
         [0.5, 0, 0, 0.25],
         [0, 0.25, 0.5, 0],
         [0, 0, 0, 0],
-      ]) {
+      ].entries()) {
+        await selectSettingsPage(
+          (['processing', 'output', 'status'] as const)[step]
+        );
         await session.setOutputPeaks(peaks.slice(0, 2));
         await session.setMixedOutputPeaks(peaks.slice(2));
         await toPass(async () => {
@@ -757,25 +935,23 @@ describe('PipeTune GTK dialog', () => {
       'Video must show independent DSP and mixed peaks, then all bars empty in order'
     ).toBe(3);
     await window.resizeTo(900, 560);
-    const dspBounds = (await bars[0]?.capture())?.bounds;
-    if (dspBounds === undefined)
-      throw new Error('DSP meter bounds unavailable');
-    await session.app.input.moveMouseTo(
-      dspBounds.x + Math.floor(dspBounds.width / 2),
-      dspBounds.y + Math.floor(dspBounds.height / 2)
-    );
-    for (let step = 0; step < 10; step += 1) {
-      if ((await bars[2]?.info())?.states.includes('showing')) break;
-      await session.app.input.scrollWheel(0, 1);
+    for (const bar of bars) {
+      expect((await bar.info()).states).toContain('showing');
+      await expectInsideBounds(
+        bar,
+        (await (await getWidget('persistentStatusPane')).capture()).bounds
+      );
     }
-    expect((await bars[2]?.info())?.states).toContain('showing');
-    expect((await bars[2]?.capture())?.clipped).toBe(false);
   });
 
   it('records steady DSP load while duplicate statuses move output meters', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(3);
+    const configurationError = await getElement(
+      'status-errors-configuration',
+      'label'
+    );
+    await selectSettingsPage('output');
     const window = await getElement('mainWindow', 'window');
     await window.activate();
     const load = await getElement('status-dsp-load-meter', 'progressBar');
@@ -846,7 +1022,7 @@ describe('PipeTune GTK dialog', () => {
         await session.advanceDspTelemetry();
         await session.publishStatus();
         await waitForLabel(
-          'status-errors-configuration',
+          configurationError,
           `E2E manual status ${String(index + 1)}`
         );
         await session.setOutputPeaks(peaks);
@@ -975,7 +1151,7 @@ describe('PipeTune GTK dialog', () => {
   it('shows device, state, and channel columns in the parent and editor', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     const summary = await getElement('outputSummaryView', 'table');
     expect(await summary.getColumnCount()).toBe(3);
     expect(await summary.getRowCount()).toBe(0);
@@ -993,7 +1169,7 @@ describe('PipeTune GTK dialog', () => {
   it('orders visible devices by channel numbers while retaining their saved assignments', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await chooseAvailableOutput('DAC B');
     await chooseAvailableOutput('DAC A');
@@ -1037,7 +1213,7 @@ describe('PipeTune GTK dialog', () => {
   it('keeps channel gaps after removing a device and compacts only on request', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await chooseAvailableOutput('DAC A');
     await chooseAvailableOutput('DAC B');
@@ -1112,7 +1288,7 @@ describe('PipeTune GTK dialog', () => {
   it('shrinks trailing channels on deletion and rejects an empty output draft', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await chooseAvailableOutput('DAC A');
     await chooseAvailableOutput('DAC B');
@@ -1153,7 +1329,7 @@ describe('PipeTune GTK dialog', () => {
       outputProfilesEnabled: true,
     });
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await chooseAvailableOutput('DAC A');
     await chooseAvailableOutput('DAC B');
@@ -1185,7 +1361,7 @@ describe('PipeTune GTK dialog', () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
     const saved = await session.inspectConfig();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await chooseAvailableOutput('DAC A');
     await chooseAvailableOutput('DAC B');
@@ -1224,7 +1400,7 @@ describe('PipeTune GTK dialog', () => {
     });
     await waitForConnected();
     const saved = await session.inspectConfig();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await selectComboItem('output-profile-0', 1);
@@ -1257,10 +1433,14 @@ describe('PipeTune GTK dialog', () => {
       outputProfilesEnabled: true,
     });
     await waitForConnected();
-    await selectSettingsPage(3);
+    const configurationError = await getElement(
+      'status-errors-configuration',
+      'label'
+    );
+    await selectSettingsPage('output');
     await session.setOutputRestoration('restoring');
     await session.publishStatus();
-    await waitForLabel('status-errors-configuration', 'E2E manual status 1');
+    await waitForLabel(configurationError, 'E2E manual status 1');
     await (await getElement('cancelButton', 'button')).click();
     expect(await session.app.getWindowCount()).toBe(1);
     await session.setOutputRestoration('ready');
@@ -1278,7 +1458,7 @@ describe('PipeTune GTK dialog', () => {
       outputProfilesEnabled: true,
     });
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await selectComboItem('output-profile-0', 1);
@@ -1322,7 +1502,7 @@ describe('PipeTune GTK dialog', () => {
       outputProfilesEnabled: true,
     });
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await selectComboItem('output-profile-0', 1);
@@ -1344,7 +1524,7 @@ describe('PipeTune GTK dialog', () => {
       outputProfilesEnabled: true,
     });
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await selectComboItem('output-profile-0', 1);
@@ -1360,7 +1540,7 @@ describe('PipeTune GTK dialog', () => {
     });
     await session.disconnectDaemon();
     await session.reconnectDaemon();
-    await waitForConnected();
+    await waitForLabel('connectionSummaryLabel', 'Connected and monitoring');
     await reopenOutputConfiguration();
     await expectComboItemSelected('output-profile-0', 1);
     await (
@@ -1382,7 +1562,7 @@ describe('PipeTune GTK dialog', () => {
       outputProfilesEnabled: true,
     });
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await selectComboItem('output-profile-0', 1);
@@ -1421,11 +1601,15 @@ describe('PipeTune GTK dialog', () => {
   it('captures a newly connected card for rollback while the output editor is open', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(3);
+    const configurationError = await getElement(
+      'status-errors-configuration',
+      'label'
+    );
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await session.setOutputProfile('analog-stereo');
     await session.publishStatus();
-    await waitForLabel('status-errors-configuration', 'E2E manual status 1');
+    await waitForLabel(configurationError, 'E2E manual status 1');
     await toggleOutputDevice(0);
     await expectComboItemSelected('output-profile-0', 0);
     await selectComboItem('output-profile-0', 1);
@@ -1451,8 +1635,12 @@ describe('PipeTune GTK dialog', () => {
       holdOutputChange: true,
     });
     await waitForConnected();
+    const configurationError = await getElement(
+      'status-errors-configuration',
+      'label'
+    );
     const saved = await session.inspectConfig();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await (await getElement('output-purpose-0-0', 'entry')).setText('Front');
@@ -1471,9 +1659,9 @@ describe('PipeTune GTK dialog', () => {
       ).toContain('sensitive')
     );
     await session.reconnectDaemon();
-    await waitForConnected();
+    await waitForLabel('connectionSummaryLabel', 'Connected and monitoring');
     await session.publishStatus();
-    await waitForLabel('status-errors-configuration', 'E2E manual status 1');
+    await waitForLabel(configurationError, 'E2E manual status 1');
     expect(
       (await (await getElement('outputConfigurationDialog', 'window')).info())
         .states
@@ -1497,7 +1685,11 @@ describe('PipeTune GTK dialog', () => {
       holdOutputChange: true,
     });
     await waitForConnected();
-    await selectSettingsPage(3);
+    const configurationError = await getElement(
+      'status-errors-configuration',
+      'label'
+    );
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     const apply = await getElement('outputConfigurationApplyButton', 'button');
@@ -1505,7 +1697,7 @@ describe('PipeTune GTK dialog', () => {
     await waitForCommands(['set-output']);
     expect((await apply.info()).states).not.toContain('sensitive');
     await session.publishStatus();
-    await waitForLabel('status-errors-configuration', 'E2E manual status 1');
+    await waitForLabel(configurationError, 'E2E manual status 1');
     expect(
       (await session.readRequests()).filter((r) => r.command === 'set-output')
     ).toHaveLength(1);
@@ -1528,7 +1720,7 @@ describe('PipeTune GTK dialog', () => {
     });
     await waitForConnected();
     const saved = await session.inspectConfig();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await (await getElement('output-purpose-0-0', 'entry')).setText('Front');
@@ -1570,7 +1762,7 @@ describe('PipeTune GTK dialog', () => {
     });
     await waitForConnected();
     const initial = await session.inspectConfig();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await selectComboItem('output-profile-0', 1);
@@ -1624,7 +1816,7 @@ describe('PipeTune GTK dialog', () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
     const initial = await session.inspectConfig();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     const dialog = await getElement('outputConfigurationDialog', 'window');
     await toggleOutputDevice(0);
@@ -1692,7 +1884,7 @@ describe('PipeTune GTK dialog', () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
     const saved = await session.inspectConfig();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     for (const method of ['button', 'escape', 'close'] as const) {
       await openMultipleOutputConfiguration();
       await toggleOutputDevice(0);
@@ -1725,7 +1917,7 @@ describe('PipeTune GTK dialog', () => {
   it('discards an unfinished output purpose when cancelling and reopening the window', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await applyOutputConfiguration();
@@ -1760,6 +1952,12 @@ describe('PipeTune GTK dialog', () => {
       expect(await session?.app.getWindowCount()).toBe(0)
     );
     await (await session.app.getTrayItem({ id: 'pipetune' })).click();
+    await toPass(async () => {
+      expect((await (await getWidget('statusList')).info()).states).toContain(
+        'showing'
+      );
+    });
+    await selectSettingsPage('output');
     await reopenOutputConfiguration();
     await toPass(async () =>
       expect(
@@ -1777,7 +1975,7 @@ describe('PipeTune GTK dialog', () => {
   it('explains the channel limit and lets an available device take over disabled channels', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await session.setOutputInventory('wide');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
@@ -1825,7 +2023,7 @@ describe('PipeTune GTK dialog', () => {
   it('preserves channel assignments while selecting devices and replacing a changed profile', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await toggleOutputDevice(1);
@@ -1867,7 +2065,7 @@ describe('PipeTune GTK dialog', () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
     await (await getElement('mainWindow', 'window')).resizeTo(1080, 800);
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await toggleOutputDevice(1);
@@ -1989,7 +2187,7 @@ describe('PipeTune GTK dialog', () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
     await (await getElement('mainWindow', 'window')).resizeTo(1080, 800);
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await applyOutputConfiguration();
@@ -2075,7 +2273,7 @@ describe('PipeTune GTK dialog', () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
     await (await getElement('mainWindow', 'window')).resizeTo(1080, 800);
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await toggleOutputDevice(1);
@@ -2165,7 +2363,7 @@ describe('PipeTune GTK dialog', () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
     const initial = await session.inspectConfig();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await waitForLabel(
       'outputErrorLabel',
@@ -2261,7 +2459,7 @@ describe('PipeTune GTK dialog', () => {
     expect(await session.inspectConfig()).toEqual(saved);
     await session.restartApplication();
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     expect(
       await (await getElement('outputModeCombo', 'comboBox')).isChildSelected(1)
     ).toBe(true);
@@ -2281,7 +2479,7 @@ describe('PipeTune GTK dialog', () => {
     session = await launchPipeTuneGtk({ rejectedCommand: 'setOutput' });
     await waitForConnected();
     const initial = await session.inspectConfig();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await toggleOutputDevice(0);
     await (
@@ -2308,7 +2506,7 @@ describe('PipeTune GTK dialog', () => {
   it('keeps output channel assignments when device presence changes', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
     await openMultipleOutputConfiguration();
     await chooseAvailableOutput('DAC B');
     await toggleOutputDevice(0);
@@ -2374,6 +2572,7 @@ describe('PipeTune GTK dialog', () => {
   it('keeps structured status and controls visible at compact window sizes', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
+    await selectSettingsPage('processing');
     const longPresetName =
       'Measurement 1 · 37db4eddbb8479aa · listening-room correction with an intentionally long saved preset name';
     await session.replaceEffeTuneSavedPresets(
@@ -2393,10 +2592,11 @@ describe('PipeTune GTK dialog', () => {
     const settingsPane = await getElement('settingsPane', 'container');
     const switcher = await getElement('settingsSwitcher', 'container');
     const controlsByPage = [
+      ['status-system-connection', 'status-live-processing'],
       ['processingEnabledSwitch', 'presetCombo', 'presetChooser'],
       ['rateCombo', 'rateEnforcementCombo'],
       ['dspBackendCombo', 'dspIdleEnabledSwitch', 'dspIdleTimeoutSpin'],
-      ['outputLevelMeters', 'outputModeCombo'],
+      ['outputModeCombo', 'outputSummaryScroll', 'outputConfigureButton'],
       ['remoteEnabled', 'remoteAddress', 'remotePort', 'remoteTls'],
       [
         'languageCombo',
@@ -2406,6 +2606,7 @@ describe('PipeTune GTK dialog', () => {
       ],
     ] as const;
 
+    await session.setMixedOutputPeaks([0.1, 0.2]);
     for (const [width, height] of [
       [1080, 680],
       [900, 560],
@@ -2426,33 +2627,22 @@ describe('PipeTune GTK dialog', () => {
         const pageButton = await switcher.childAt(page);
         expect(pageButton).toBeDefined();
         await expectInsideWindow(pageButton as GtkWidgetElement, window);
-        await selectSettingsPage(page);
+        await selectSettingsPage(settingsPages[page]);
         expect(
-          await (await getElement('status-live-processing', 'label')).text()
-        ).toBe('Preset');
+          await (await getElement('connectionSummaryLabel', 'label')).text()
+        ).toBe('Connected and monitoring');
         for (const controlId of controlsByPage[page] ?? []) {
           await expectInsideBounds(
             await getWidget(controlId),
             settingsCapture.bounds
           );
         }
-        if (page === 3) {
-          // Output meters add content above the device list. Compact windows
-          // must keep every control reachable through the page scrollbar.
-          const scroll = await getElement('outputScrollbar', 'scrollbar');
-          await toPass(async () => {
-            await scroll.setValue((await scroll.valueInfo()).maximum);
-            for (const controlId of [
-              'outputSummaryScroll',
-              'outputConfigureButton',
-            ]) {
-              await expectInsideBounds(
-                await getWidget(controlId),
-                settingsCapture.bounds
-              );
-            }
-          });
-          await scroll.setValue(0);
+        // The meters stay in the left pane, leaving the device list and
+        // configuration action reachable without scrolling the Output page.
+        for (const id of ['output-level-1', 'mixed-output-level-1']) {
+          const bar = await getWidget(id);
+          expect((await bar.info()).states).toContain('showing');
+          await expectInsideBounds(bar, (await statusPane.capture()).bounds);
         }
       }
     }
@@ -2475,17 +2665,45 @@ describe('PipeTune GTK dialog', () => {
     ).not.toContain('showing');
   });
 
-  it('uses expanded status-pane space for long values', async () => {
+  it('keeps every translated tab within the compact settings pane', async () => {
+    session = await launchPipeTuneGtk();
+    await waitForConnected();
+    await writeFile(session.languageConfigPath, '[ui]\nlanguage=ru\n');
+    await session.restartApplication();
+    await waitForLabel('connectionSummaryLabel', 'Подключено и отслеживается');
+    const window = await getElement('mainWindow', 'window');
+    await window.resizeTo(900, 560);
+    const tabs = await getElement('settingsSwitcher', 'container');
+    await toPass(async () => {
+      expect((await window.bounds()).width).toBe(900);
+      await expectInsideWindow(tabs, window);
+      await expectInsideWindow(
+        await getWidget('status-system-connection'),
+        window
+      );
+    });
+    await selectSettingsPage('advanced');
+    await expectInsideBounds(
+      await getWidget('languageCombo'),
+      await window.bounds()
+    );
+  });
+
+  it('uses expanded settings-pane space for long status values', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
     const window = await getElement('mainWindow', 'window');
     await window.resizeTo(1200, 740);
+    await (
+      await getElement('status-section-saved-configuration', 'expander')
+    ).expand();
     const savedPreset = await getElement('status-saved-preset', 'label');
     expect((await savedPreset.info()).states).toContain('showing');
     expect(await savedPreset.text()).toBe('e2e.effetune_preset');
+    await resizeStatusPaneTo(680);
     const initialWidth = (await savedPreset.capture()).bounds.width;
 
-    await resizeStatusPaneTo(680);
+    await resizeStatusPaneTo(340);
 
     const expandedWidth = (await savedPreset.capture()).bounds.width;
     expect(expandedWidth).toBeGreaterThanOrEqual(480);
@@ -2552,6 +2770,7 @@ describe('PipeTune GTK dialog', () => {
   it('resizes preset and device lists while selecting device details', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
+    await selectSettingsPage('processing');
     const window = await getElement('mainWindow', 'window');
     const content = await getWidget('windowContent');
     const resize = async (width: number, height: number): Promise<void> => {
@@ -2594,7 +2813,29 @@ describe('PipeTune GTK dialog', () => {
     await resize(900, 560);
     await expectInsideWindow(await getWidget('applyButton'), window);
 
-    await selectSettingsPage(3);
+    await selectSettingsPage('output');
+    const overview = await getWidget('outputSummaryScroll');
+    await resize(1080, 740);
+    const initialHeight = (await overview.capture()).bounds.height;
+    await resize(1080, 880);
+    await toPass(async () => {
+      const expanded = await overview.capture();
+      expect(expanded.bounds.height - initialHeight).toBe(140);
+      expect(expanded.clipped).toBe(false);
+    });
+    await resize(900, 560);
+    const drawer = await getElement('logToggleButton', 'toggleButton');
+    await drawer.toggle();
+    const scroll = await getElement('outputScrollbar', 'scrollbar');
+    await toPass(async () => {
+      await scroll.setValue((await scroll.valueInfo()).maximum);
+      const viewport = await getWidget('outputScrolledWindow');
+      await expectInsideBounds(
+        await getWidget('outputConfigureButton'),
+        (await viewport.capture()).bounds
+      );
+    });
+    await drawer.toggle();
     await openMultipleOutputConfiguration();
     const outputDialog = await getElement(
       'outputConfigurationDialog',
@@ -2640,6 +2881,9 @@ describe('PipeTune GTK dialog', () => {
   it('retains preset entry states after rate/backend changes and bypass', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
+    const backendState = await getElement('status-dsp-backend', 'label');
+    const processingState = await getElement('status-live-processing', 'label');
+    await selectSettingsPage('processing');
     const table = await getElement('presetEntryView', 'table');
     expect(await table.getColumnCount()).toBe(2);
     expect(await table.getRowCount()).toBe(6);
@@ -2654,15 +2898,15 @@ describe('PipeTune GTK dialog', () => {
     for (const transition of ['loaded', 'rate', 'backend', 'bypass']) {
       if (transition === 'rate') {
         await changeRateTo96Khz();
-        await selectSettingsPage(0);
+        await selectSettingsPage('processing');
       } else if (transition === 'backend') {
-        await selectSettingsPage(2);
+        await selectSettingsPage('dsp');
         await selectComboItem('dspBackendCombo', 0);
-        await waitForLabel('status-dsp-backend', 'Scalar');
-        await selectSettingsPage(0);
+        await waitForLabel(backendState, 'Scalar');
+        await selectSettingsPage('processing');
       } else if (transition === 'bypass') {
         await (await getElement('processingEnabledSwitch', 'switch')).toggle();
-        await waitForLabel('status-live-processing', 'Bypass');
+        await waitForLabel(processingState, 'Bypass');
       }
       expect((await table.info()).states).toContain('showing');
       for (const [row, values] of expected.entries()) {
@@ -2677,14 +2921,16 @@ describe('PipeTune GTK dialog', () => {
   it('applies every setting live, persists once, and remains open', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
+    const backendState = await getElement('status-dsp-backend', 'label');
+    const processingState = await getElement('status-live-processing', 'label');
     await session.clearRequests();
     const initial = await session.inspectConfig();
 
     await changeRateTo96Khz();
-    await selectSettingsPage(2);
+    await selectSettingsPage('dsp');
     await selectComboItem('dspBackendCombo', 0);
     await waitForCommands(['set-dsp-backend']);
-    await waitForLabel('status-dsp-backend', 'Scalar');
+    await waitForLabel(backendState, 'Scalar');
     const dspIdle = await getElement('dspIdleEnabledSwitch', 'switch');
     const dspIdleTimeout = await getElement('dspIdleTimeoutSpin', 'spinButton');
     expect(await dspIdle.isChecked()).toBe(false);
@@ -2708,15 +2954,16 @@ describe('PipeTune GTK dialog', () => {
         message: 'The 2.5 second DSP idle policy was not applied live.',
       }
     );
-    await selectSettingsPage(0);
+    await selectSettingsPage('processing');
     const processing = await getElement('processingEnabledSwitch', 'switch');
     await processing.toggle();
     await waitForCommands(['bypass']);
-    await waitForLabel('status-live-processing', 'Bypass');
+    await waitForLabel(processingState, 'Bypass');
 
     expect(await session.inspectConfig()).toEqual(initial);
     const apply = await getElement('applyButton', 'button');
     await apply.click();
+    await selectSettingsPage('status');
     await waitForLabel('status-saved-processing', 'Bypass');
     expect(await session.inspectConfig()).toEqual({
       preset: null,
@@ -2738,7 +2985,7 @@ describe('PipeTune GTK dialog', () => {
   it('retains the selected silence duration while suspension is off', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(2);
+    await selectSettingsPage('dsp');
     await session.clearRequests();
     const enabled = await getElement('dspIdleEnabledSwitch', 'switch');
     const timeout = await getElement('dspIdleTimeoutSpin', 'spinButton');
@@ -2792,6 +3039,7 @@ describe('PipeTune GTK dialog', () => {
     async (source) => {
       session = await launchPipeTuneGtk();
       await waitForConnected();
+      await selectSettingsPage('processing');
       await session.replaceEffeTuneSavedPresets(
         JSON.stringify({
           'Remembered preset': {
@@ -2815,6 +3063,7 @@ describe('PipeTune GTK dialog', () => {
       // before it has been persisted as the startup configuration.
       await session.restartApplication();
       await waitForConnected();
+      await selectSettingsPage('processing');
       await expectComboItemSelected('presetCombo', selectedIndex);
       await (await getElement('applyButton', 'button')).click();
       await toPass(async () => {
@@ -2825,6 +3074,7 @@ describe('PipeTune GTK dialog', () => {
       await session.reconnectDaemon();
       await session.restartApplication();
       await waitForConnected();
+      await selectSettingsPage('processing');
       await expectComboItemSelected('presetCombo', selectedIndex);
       expect(
         (await session.readRequests()).filter(
@@ -2837,6 +3087,7 @@ describe('PipeTune GTK dialog', () => {
   it('refreshes the active snapshot when an EffeTune saved preset changes', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
+    await selectSettingsPage('processing');
     await session.replaceEffeTuneSavedPresets(
       JSON.stringify({
         'Live saved preset': {
@@ -2891,9 +3142,23 @@ describe('PipeTune GTK dialog', () => {
   it('finishes a processing switch drag across a status refresh', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
+    const configurationError = await getElement(
+      'status-errors-configuration',
+      'label'
+    );
+    await selectSettingsPage('processing');
     await session.clearRequests();
     const window = await getElement('mainWindow', 'window');
     const processing = await getElement('processingEnabledSwitch', 'switch');
+    // Wait for the page to finish sliding before choosing drag coordinates.
+    const pane = (await (await getWidget('settingsPane')).capture()).bounds;
+    const page = await getWidget('processingPage');
+    await toPass(async () => {
+      const bounds = (await page.capture()).bounds;
+      expect(bounds.x - pane.x).toBe(
+        pane.x + pane.width - bounds.x - bounds.width
+      );
+    });
     const bounds = (await processing.capture()).bounds;
     await window.activate();
     const centerY = bounds.y + Math.floor(bounds.height / 2);
@@ -2907,7 +3172,7 @@ describe('PipeTune GTK dialog', () => {
         centerY
       );
       await session.publishStatus();
-      await waitForLabel('status-errors-configuration', 'E2E manual status 1');
+      await waitForLabel(configurationError, 'E2E manual status 1');
       await session.app.input.moveMouseTo(inactiveX, centerY);
     } finally {
       await session.app.input.setMouseButton('left', false);
@@ -2928,7 +3193,11 @@ describe('PipeTune GTK dialog', () => {
   it('finishes a native backend selection across a status refresh', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(2);
+    const configurationError = await getElement(
+      'status-errors-configuration',
+      'label'
+    );
+    await selectSettingsPage('dsp');
     await session.clearRequests();
     const backend = await getElement('dspBackendCombo', 'comboBox');
     await backend.click();
@@ -2936,7 +3205,7 @@ describe('PipeTune GTK dialog', () => {
     expect(scalar).toBeDefined();
 
     await session.publishStatus();
-    await waitForLabel('status-errors-configuration', 'E2E manual status 1');
+    await waitForLabel(configurationError, 'E2E manual status 1');
     await scalar?.click();
 
     await expectComboItemSelected('dspBackendCombo', 0);
@@ -2949,14 +3218,19 @@ describe('PipeTune GTK dialog', () => {
       staleStatusAfterChange: true,
     });
     await waitForConnected();
+    const configurationError = await getElement(
+      'status-errors-configuration',
+      'label'
+    );
+    const fixedRate = await getElement('status-rates-fixed', 'label');
     await session.clearRequests();
 
-    await selectSettingsPage(2);
+    await selectSettingsPage('dsp');
     await selectComboItem('dspBackendCombo', 4);
     await waitForCommands(['set-dsp-backend']);
-    await waitForLabel('status-errors-configuration', 'E2E stale status');
+    await waitForLabel(configurationError, 'E2E stale status');
     await session.publishStatus();
-    await waitForLabel('status-errors-configuration', 'None');
+    await waitForLabel(configurationError, 'None');
 
     const apply = await getElement('applyButton', 'button');
     await toPass(
@@ -2973,13 +3247,13 @@ describe('PipeTune GTK dialog', () => {
       }
     );
 
-    await selectSettingsPage(1);
+    await selectSettingsPage('rate');
     await selectComboItem('rateCombo', 3);
     await waitForCommands(['set-rate']);
-    await waitForLabel('status-errors-configuration', 'E2E stale status');
+    await waitForLabel(configurationError, 'E2E stale status');
     await session.publishStatus();
-    await waitForLabel('status-errors-configuration', 'None');
-    await waitForLabel('status-rates-fixed', '96 kHz');
+    await waitForLabel(configurationError, 'None');
+    await waitForLabel(fixedRate, '96 kHz');
     await toPass(
       async () => {
         expect((await apply.info()).states).toContain('sensitive');
@@ -3025,17 +3299,17 @@ describe('PipeTune GTK dialog', () => {
     await waitForConnected();
     await session.clearRequests();
     const initial = await session.inspectConfig();
-    await selectSettingsPage(5);
+    await selectSettingsPage('advanced');
     const restore = await getElement('restoreDefaultsButton', 'button');
     await restore.click();
-    await selectSettingsPage(0);
+    await selectSettingsPage('processing');
     expect(
       await (await getElement('processingEnabledSwitch', 'switch')).isChecked()
     ).toBe(false);
-    await selectSettingsPage(1);
+    await selectSettingsPage('rate');
     await expectComboItemSelected('rateCombo', 0);
     await expectComboItemSelected('rateEnforcementCombo', 0);
-    await selectSettingsPage(2);
+    await selectSettingsPage('dsp');
     await expectComboItemSelected('dspBackendCombo', 0);
     const requests = await waitForCommands([
       'set-rate',
@@ -3060,6 +3334,7 @@ describe('PipeTune GTK dialog', () => {
       }
     );
     await apply.click();
+    await selectSettingsPage('status');
     await waitForLabel('status-saved-processing', 'Bypass');
     expect(await session.inspectConfig()).toEqual({
       preset: null,
@@ -3077,7 +3352,7 @@ describe('PipeTune GTK dialog', () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
     const initial = await session.inspectConfig();
-    await selectSettingsPage(5);
+    await selectSettingsPage('advanced');
     await selectComboItem('languageCombo', 6);
     const apply = await getElement('applyButton', 'button');
     await toPass(
@@ -3149,7 +3424,11 @@ describe('PipeTune GTK dialog', () => {
     await session.restartApplication();
     await waitForLabel('statusHeadingLabel', 'PipeTune の状態');
     await waitForLabel('status-system-connection', '接続済み');
-    await selectSettingsPage(5);
+    const first = await (
+      await getElement('settingsSwitcher', 'container')
+    ).childAt(0);
+    expect((await first?.info())?.name).toBe('ステータス');
+    await selectSettingsPage('advanced');
     const combo = await getElement('languageCombo', 'comboBox');
     expect(await combo.isChildSelected(6)).toBe(true);
     expect(await session.inspectConfig()).toEqual(initial);
@@ -3158,7 +3437,7 @@ describe('PipeTune GTK dialog', () => {
   it('restarts immediately with the saved UI language', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(5);
+    await selectSettingsPage('advanced');
     await selectComboItem('languageCombo', 6);
     await (await getElement('applyButton', 'button')).click();
     await (
@@ -3167,7 +3446,7 @@ describe('PipeTune GTK dialog', () => {
 
     await waitForLabel('statusHeadingLabel', 'PipeTune の状態');
     await waitForLabel('status-system-connection', '接続済み');
-    await selectSettingsPage(5);
+    await selectSettingsPage('advanced');
     expect(
       await (await getElement('languageCombo', 'comboBox')).isChildSelected(6)
     ).toBe(true);
@@ -3176,7 +3455,7 @@ describe('PipeTune GTK dialog', () => {
   it('discards a staged UI language when Cancel closes the dialog', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(5);
+    await selectSettingsPage('advanced');
     await selectComboItem('languageCombo', 6);
     await (await getElement('cancelButton', 'button')).click();
     await waitForResult(
@@ -3195,7 +3474,7 @@ describe('PipeTune GTK dialog', () => {
 
     await session.restartApplication();
     await waitForConnected();
-    await selectSettingsPage(5);
+    await selectSettingsPage('advanced');
     const combo = await getElement('languageCombo', 'comboBox');
     expect(await combo.isChildSelected(0)).toBe(true);
   });
@@ -3204,7 +3483,7 @@ describe('PipeTune GTK dialog', () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
     await session.blockLanguagePreferenceSave();
-    await selectSettingsPage(5);
+    await selectSettingsPage('advanced');
     await selectComboItem('languageCombo', 6);
     const combo = await getElement('languageCombo', 'comboBox');
     const apply = await getElement('applyButton', 'button');
@@ -3242,7 +3521,7 @@ describe('PipeTune GTK dialog', () => {
     session = await launchPipeTuneGtk({ rejectedCommand: 'setRate' });
     await waitForConnected();
     await session.clearRequests();
-    await selectSettingsPage(1);
+    await selectSettingsPage('rate');
     await selectComboItem('rateCombo', 3);
     await waitForCommands(['set-rate']);
     const drawerToggle = await getElement('logToggleButton', 'toggleButton');
@@ -3289,38 +3568,40 @@ describe('PipeTune GTK dialog', () => {
   it('becomes read-only on disconnect and reapplies pending live state after reconnect', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
+    const fixedRate = await getElement('status-rates-fixed', 'label');
     await session.clearRequests();
     await changeRateTo96Khz();
     await session.clearRequests();
 
     await session.disconnectDaemon();
-    await waitForLabel('status-system-connection', 'Disconnected');
+    await waitForLabel('connectionSummaryLabel', 'Control service unavailable');
     const rateCombo = await getElement('rateCombo', 'comboBox');
     expect((await rateCombo.info()).states).not.toContain('sensitive');
 
     await session.reconnectDaemon();
-    await waitForConnected();
+    await waitForLabel('connectionSummaryLabel', 'Connected and monitoring');
     const requests = await waitForCommands(['subscribe', 'set-rate']);
     expect(
       requests.find((request) => request.command === 'set-rate')
     ).toMatchObject({ sampleRate: 96000 });
-    await waitForLabel('status-rates-fixed', '96 kHz');
+    await waitForLabel(fixedRate, '96 kHz');
   });
 
   it('keeps Restore defaults usable while disconnected', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage(5);
+    const processingState = await getElement('status-live-processing', 'label');
+    await selectSettingsPage('advanced');
     await session.clearRequests();
 
     await session.disconnectDaemon();
-    await waitForLabel('status-system-connection', 'Disconnected');
+    await waitForLabel('connectionSummaryLabel', 'Control service unavailable');
     const restore = await getElement('restoreDefaultsButton', 'button');
     expect((await restore.info()).states).toContain('sensitive');
     await restore.click();
 
     await session.reconnectDaemon();
-    await waitForLabel('status-system-connection', 'Connected');
+    await waitForLabel('connectionSummaryLabel', 'Connected and monitoring');
     const requests = await waitForCommands([
       'subscribe',
       'set-rate',
@@ -3335,7 +3616,7 @@ describe('PipeTune GTK dialog', () => {
         'bypass',
       ])
     );
-    await waitForLabel('status-live-processing', 'Bypass');
+    await waitForLabel(processingState, 'Bypass');
     await toPass(
       async () => {
         expect(

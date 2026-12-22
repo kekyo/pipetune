@@ -145,11 +145,16 @@ The desktop controls each physical device's volume and mute. PipeTune does not f
 
 ## PipeTune settings window
 
-The PipeTune settings window always displays PipeTune's status, divided into
-sections, on the left, while the Processing, Sampling Frequency, DSP, Output,
-and Advanced settings are shown on the right.
+The settings window opens on the `Status` tab. The left pane shows the
+connection state, DSP load, and per-channel output levels on every tab.
 
 ![PipeTune UI Window](./images/pipetune-ui-window.png)
+
+The `Status` tab has six sections. `System` and `Live Configuration` start
+expanded. Click any heading to expand or collapse that section. For example,
+open `Saved Configuration` to compare it with the live settings. Each heading
+shows the number of items with warnings or errors even when collapsed.
+PipeTune remembers which sections are open until the settings app exits.
 
 Processing and rate settings take effect immediately in the running daemon.
 Device configuration changes are edited together in a separate dialog and
@@ -158,9 +163,8 @@ button confirms and saves the current state. The `Cancel` button, Escape, or
 the title-bar close button restores the previous live state before hiding the
 window.
 
-The status pane on the left displays DSP utilization as a bar. The `Action Log`
-drawer at the bottom lets you review the history of connections, previews,
-saves, and failures.
+The `Action Log` drawer at the bottom lets you review the history of
+connections, previews, saves, and failures.
 
 Use the `Enable DSP processing` switch under `Processing` to easily turn DSP
 processing on or off (bypass mode).
@@ -285,13 +289,16 @@ pipetune bypass
 
 ## Output panel
 
-The `Output` page of the settings window shows per-channel audio levels and
-lets you change the output mode. In multiple mode, it also shows the channel
-assignments for each device.
+Use the `Output` tab to change the output mode. In multiple mode, it also
+shows the channel assignments for each device.
 
 ![PipeTune output panel](./images/pipetune-output.png)
 
 ### Level meters
+
+The meters sit below the DSP load bar in the left pane. Matching channel
+numbers line up vertically. When space is tight, hover over a bar to see
+its numeric value.
 
 The upper `DSP output levels` meters show each channel's peak after preset
 processing. These values are measured before the original routing's shared
@@ -299,14 +306,16 @@ volume or the virtual output routing's physical device volume. You can check
 DSP output even when the OS is muted. Direct input is
 not included in these meters.
 
-Multiple mode adds `Mixed output levels` below them. These show the combined
+In multiple mode, `Mixed output levels` appear below the DSP meters as soon
+as measurements arrive. These show the combined
 Processed and Direct signals. In the original routing, they measure after the
 shared volume and mute; in virtual output routing, they measure before physical
 device volume and mute. Use these meters to check the signal when only Direct
 is playing.
 
 Levels are measured in dBFS, where 0 is the maximum digital audio amplitude.
-Bars cover −60 through 0 dBFS; values outside that range still appear numerically.
+Bars cover −60 through 0 dBFS. The numeric readouts and tooltips also show
+values outside that range.
 
 | Display | Meaning |
 | :--- | :--- |
@@ -522,7 +531,7 @@ it connects.
 If the requested value cannot be applied, PipeTune remains connected and
 continues DSP processing at the graph rate that was actually negotiated. An
 unsuccessful `Force` request appears under `Errors` → `Sampling frequency` in
-the status pane.
+the `Status` tab.
 
 The same information and controls are available from the CLI:
 
@@ -600,7 +609,7 @@ processed immediately. Effects that generate sound from otherwise silent
 input, such as vinyl-noise simulations, are also stopped after the selected
 interval when this option is enabled.
 
-The status pane keeps the preset processing mode unchanged and reports DSP
+The `Status` tab keeps the preset processing mode unchanged and reports DSP
 activity separately. While the silent interval is being processed it shows
 `Draining`; after DSP work stops, the Load display shows `Suspended` instead
 of a percentage.

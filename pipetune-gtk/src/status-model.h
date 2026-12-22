@@ -40,7 +40,7 @@ enum class StatusDisplayKind {
 };
 
 /**
- * Describes one independent row in the persistent status tree.
+ * Describes one independent status value.
  */
 struct StatusItem {
   /** Stable identifier used by GTK and end-to-end tests. */
@@ -66,7 +66,7 @@ struct StatusItem {
 };
 
 /**
- * Describes one always-expanded status tree section.
+ * Describes one group of related status values.
  */
 struct StatusSection {
   /** Stable section identifier. */
@@ -99,7 +99,7 @@ std::optional<StatusLevelPresentation>
 statusLevelPresentation(const StatusItem &item);
 
 /**
- * Builds the complete persistent status tree presentation.
+ * Builds all status groups, including those currently collapsed.
  *
  * Values remain separated into independent rows. DSP Load requests a bounded
  * level-bar presentation, while other numeric metadata remains available for

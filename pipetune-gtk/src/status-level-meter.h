@@ -14,6 +14,14 @@
 namespace pipetune_gtk {
 
 /**
+ * Creates a bin with independent minimum and natural width requests.
+ * @param minimumWidth Smallest requested width in pixels.
+ * @param naturalWidth Desired width when space is available.
+ * @return Empty container owned by its eventual GTK parent.
+ */
+GtkWidget *createStatusWidthBin(int minimumWidth, int naturalWidth);
+
+/**
  * Holds the widgets used to render one bounded numeric status level.
  */
 struct StatusLevelMeterWidgets {
