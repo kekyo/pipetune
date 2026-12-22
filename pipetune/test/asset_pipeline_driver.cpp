@@ -18,7 +18,9 @@ int main(int argc, char **argv) {
   const auto rate = std::stof(argv[2]);
   const auto channels = static_cast<std::uint32_t>(std::stoul(argv[3]));
   const auto frames = static_cast<std::uint32_t>(std::stoul(argv[4]));
-  const auto inputChannel = static_cast<std::uint32_t>(std::stoul(argv[5]));
+  const auto stereoImpulse = std::string_view(argv[5]) == "stereo-impulse";
+  if (stereoImpulse && channels < 2) return 2;
+  const auto inputChannel = stereoImpulse ? 0u : static_cast<std::uint32_t>(std::stoul(argv[5]));
   const auto kind = argc >= 7 && std::string_view(argv[6]) == "simd" ?
       pipetune::DspBackendKind::simd : pipetune::DspBackendKind::scalar;
   const auto backend = pipetune::loadDspBackend(kind);
@@ -54,15 +56,23 @@ int main(int argc, char **argv) {
   const auto frequency = argc >= 8 ? std::stod(argv[7]) : 0.0;
   for (auto pass = 0; pass < (argc == 9 ? 2 : 1); ++pass) {
     if (pass && loaded.pipeline->reset() != pipetune::ProcessStatus::ok) return 3;
+    // Let the convolver fill its delay lines and finish fading in before measuring the filter.
+    const auto warmup = stereoImpulse ? 49152u : 0u;
+    for (auto offset = 0u; offset < warmup; offset += 128u) {
+      std::fill(block.begin(), block.end(), 0.0F);
+      if (loaded.pipeline->process(block, channels, 128, offset / static_cast<double>(rate)) !=
+          pipetune::ProcessStatus::ok) return 3;
+    }
     for (auto offset = 0u; offset < frames; offset += 128u) {
       const auto count = std::min(128u, frames - offset);
       std::fill(block.begin(), block.end(), 0.0F);
       if (offset == 0u && inputChannel < channels) block[inputChannel * count] = 1.0F;
+      if (offset == 0u && stereoImpulse) block[count] = -0.5F;
       if (frequency > 0 && inputChannel < channels)
         for (auto frame = 0u; frame < count; ++frame)
           block[inputChannel * count + frame] = static_cast<float>(0.3 * std::sin(2 * 3.141592653589793 * frequency * (offset + frame) / rate));
       if (loaded.pipeline->process(std::span(block).first(channels * count), channels,
-            count, offset / static_cast<double>(rate)) != pipetune::ProcessStatus::ok) return 3;
+            count, (warmup + offset) / static_cast<double>(rate)) != pipetune::ProcessStatus::ok) return 3;
       for (auto channel = 0u; channel < channels; ++channel) {
         if (pass) {
           for (auto frame = 0u; frame < count; ++frame)

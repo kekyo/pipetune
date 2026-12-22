@@ -218,6 +218,8 @@ static bool testFilterEdits(const std::filesystem::path &directory) {
       Pair{"Distortion Correction", R"("fl":"Short")", R"("ms":"first")", R"("ms":"second")"},
       Pair{"5Band FIR PEQ", R"("lt":"0","pm":"min","tp":8192,"f2":1000,"t2":"pk","e2":true)", R"("g2":0)", R"("g2":6)"},
       Pair{"FIR Crossover", R"("lt":"0","bc":2,"pm":"min","tp":8192,"s1":-48)", R"("f1":400)", R"("f1":1200)", 4},
+      Pair{"FIR Crossover", R"("lt":"128","bc":2,"pm":"lin")", R"("tp":8192)", R"("tp":512)", 4},
+      Pair{"FIR Crossover", R"("lt":"128","bc":2,"pm":"lin")", R"("tp":512)", R"("tp":8192)", 4},
       Pair{"Group Delay EQ", R"("lt":"0","tp":4096)", R"("d7":-1)", R"("d7":2)"},
       Pair{"Group Delay PEQ", R"("lt":"0","tp":4096,"t0":"pk","f0":1000,"q0":1,"e0":true)", R"("d0":-1)", R"("d0":1)"},
       Pair{"Group Delay EQ", R"("lt":"0","tp":4096)", R"("d7":0)", R"("d7":2)"},
