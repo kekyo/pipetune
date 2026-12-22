@@ -874,6 +874,7 @@ static bool testVisualizationPresets(const std::filesystem::path &directory) {
     const auto parameters = name == "Analog Meter" ?
         R"({"md":"Custom","de":"True Peak","nr":3000,"os":25})" :
         name == "Note Spectrogram" ? R"({"te":true,"ck":true})" :
+        name == "Stereo Meter" ? R"({"dc":250})" :
         name == "Oscilloscope" ? R"({"dt":10})" :
         R"({"mn":{},"cl":"Normal","hq":true})";
     nodes += "{\"name\":\"" + std::string(name) + "\",\"parameters\":" + parameters +
@@ -1620,10 +1621,17 @@ static bool testLiveAudioMarkers(const std::filesystem::path &directory) {
 }
 
 static bool testSfzFixedPreparationBudget(const std::filesystem::path &directory) {
+  auto context = pipetune::defaultPipelineLoadContext(1024);
+  context.assetMemoryBytes = 1024 * 1024;
+  for (const auto preset : {R"([{"nm":"Volume"}])",
+                            R"([{"nm":"Volume"},{"nm":"SoundFont Note Player","en":false,"sf":"missing"}])"}) {
+    const auto unused = writePreset(directory, "unused-sfz.effetune_preset", preset);
+    auto result = pipetune::loadDspPipeline(unused, {48000, 2, 128}, context);
+    if (!check(result.pipeline && result.pipeline->activePluginCount() == 1 && result.warnings.empty(),
+               "an unused SFZ instrument must consume no preparation budget")) return false;
+  }
   const auto path = writePreset(directory, "sfz-memory.effetune_preset",
       R"({"pipeline":[{"name":"SoundFont Note Player","parameters":{"dm":100,"wm":0}}]})");
-  auto context = pipetune::PipelineLoadContext{};
-  context.assetMemoryBytes = 1024 * 1024;
   const auto tiny = pipetune::loadDspPipeline(path, {48000, 2, 128}, context);
   if (!check(!tiny.pipeline && tiny.error.find("combined asset memory budget") != std::string::npos,
       "SFZ fixed preparation must be admitted even without an assigned instrument")) return false;

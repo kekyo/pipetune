@@ -223,6 +223,7 @@ try {
     { nm: "Level Meter", en: true, ch: "A" },
     { nm: "Matrix", en: true, mx: "0011" },
     { nm: "Spectrum Analyzer", en: true, dr: -80, pt: 10 },
+    { nm: "Stereo Meter", en: true, dc: 250 },
   ];
   const meteredPreset = join(process.env.XDG_RUNTIME_DIR, "metered.effetune_preset");
   await writeFile(meteredPreset, JSON.stringify(metered));
@@ -240,6 +241,7 @@ try {
   const meteredStatus = JSON.parse(cli("--status"));
   assert.equal(meteredStatus.activePluginCount, 2);
   assert.equal(meteredStatus.presetEntries[1].state, "ignored");
+  assert.equal(meteredStatus.presetEntries[4].state, "ignored");
 
   const library = join(process.env.XDG_CONFIG_HOME, "effetune");
   await mkdir(library, { recursive: true });

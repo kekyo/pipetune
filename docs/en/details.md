@@ -2,10 +2,34 @@
 
 ## Effect channels
 
-When an EffeTune 2.21.0 preset omits an effect's channel selection, the effect applies to the first two channels.
+When an EffeTune 2.22.0 preset omits an effect's channel selection, the effect applies to the first two channels.
 In mono mode (`pipetune --preset … --channels 1`), it applies to the sole channel.
 To process three or more channels together, select `A` on an effect that supports all channels.
-[EffeTune channel selection](https://github.com/Frieve-A/effetune/blob/v2.21.0/js/audio/dsp-pipeline-descriptor.js)
+[EffeTune channel selection](https://github.com/Frieve-A/effetune/blob/v2.22.0/js/audio/dsp-pipeline-descriptor.js)
+
+## FIR Crossover
+
+[FIR Crossover](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/plugins/basics.md#fir-crossover)
+splits stereo audio into two to four frequency bands, each on a separate stereo output pair.
+Set the effect's channel selection (Ch) to All on a bus with an even number of channels from 4 to 16.
+Selecting a single stereo pair passes the audio through unchanged with no added delay, even on a wider bus.
+PipeTune skips the effect and displays a warning for mono or odd channel counts.
+
+In EffeTune, the `Taps` setting selects the filter length in powers of two from 512 to 131,072.
+Shorter filters reduce latency in Linear Phase mode. Longer filters give finer resolution at low frequencies.
+When splitting bands, Linear Phase adds half the tap count to the `Latency` setting in frames.
+Minimum Phase reports only the `Latency` setting. For example, at 96 kHz with 512 taps and
+`Latency` set to 128, Linear Phase adds 384 frames (4 ms).
+
+## Channel Divider
+
+[Channel Divider](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/plugins/basics.md#channel-divider)
+also sends each frequency band to a separate stereo pair. Two bands need four output channels,
+three need six, and four need eight. Use F1 for two bands, F1 and F2 for three, and F1 through F3 for four.
+
+When you change only the crossover frequencies in the remote editor or reload a preset with new frequencies,
+echoes and reverb tails in other effects continue playing. PipeTune may rebuild the signal path if you also
+change the band count, filter slopes, channel selection, or bus routing.
 
 ## Just Intonation
 
@@ -13,7 +37,7 @@ Just intonation tunes the notes of a chord toward simple whole-number frequency 
 Switch the effect on and off during a sustained chord and listen for changes in beating.
 In EffeTune, set `Key` to the tonic and `Mode` to major or minor, then save the preset.
 Choose `C` and `Major` for C major or `A` and `Minor` for A minor. The default is C major.
-[EffeTune settings](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/plugins/modulation.md#just-intonation)
+[EffeTune settings](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/plugins/modulation.md#just-intonation)
 
 Use a DSP sample rate of 48 or 96 kHz. Leave the channel selection at Stereo or select a pair such as channels 3 and 4.
 Keep the default selection for mono. The effect adds 5,963 frames at 48 kHz or 11,956 frames at 96 kHz.
@@ -24,19 +48,19 @@ In Automatic mode, playback continues without Just Intonation at other rates.
 Tuning resumes when the rate returns to 48 or 96 kHz.
 For a channel warning, check whether the preset selects All, Left, Right or a single channel number.
 A skipped effect appears as Ignored and adds no delay.
-[Supported rates and channels](https://github.com/Frieve-A/effetune/blob/v2.21.0/plugins/modulation/just_intonation.js#L14-L25)
+[Supported rates and channels](https://github.com/Frieve-A/effetune/blob/v2.22.0/plugins/modulation/just_intonation.js#L14-L25)
 
 ## MD Simulator
 
-[MD Simulator](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/plugins/lofi.md#md-simulator)
+[MD Simulator](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/plugins/lofi.md#md-simulator)
 adds 3,026 frames of latency in SP mode and 3,154 in LP2 and LP4 at 48 kHz.
 When you switch modes during playback, PipeTune aligns parallel audio paths and reports the new latency to PipeWire.
 Check `dspLatencyFrames` in `pipetune --status` for the total preset delay in DSP frames.
 
 ## Presets with VST 3 or Audio Unit plug-ins
 
-[VST 3](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/vst3.md) and
-[Audio Unit](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/au.md) let EffeTune use external effects and instruments.
+[VST 3](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/vst3.md) and
+[Audio Unit](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/au.md) let EffeTune use external effects and instruments.
 PipeTune skips these plug-ins, marks enabled ones as Ignored with a warning, and processes the surrounding effects in order.
 You will hear neither the sound of an external instrument nor the changes made by an external effect.
 
@@ -327,12 +351,16 @@ control playback and adds about 140 ms of latency compared with `Classic`.
 PipeTune includes that latency in automatic alignment with other audio paths.
 Changing only the detection mode reuses the prepared instrument.
 See [EffeTune 2.17.0's SoundFont Note Player settings](https://github.com/Frieve-A/effetune/blob/v2.17.0/plugins/others/sfz_note_player.js).
-The bank budget defaults to 256 MiB; select
-64, 128, 256, 512, or 1024 MiB in settings, with `--sfz-max-size MIB` for direct
-runs or `PIPETUNE_SFZ_MAX_SIZE_MIB` in the daemon configuration.
-The bank budget includes instrument data and native preparation storage;
-requirements depend on the processing rate and channel count. All layers and
-original files must fit; an oversized instrument fails loading. Layers are
+
+PipeTune's bank budget limits memory use per SFZ instrument and defaults to 256 MiB.
+Select 64, 128, 256, 512, or 1,024 MiB in settings, use `--sfz-max-size MIB` for direct
+runs or set `PIPETUNE_SFZ_MAX_SIZE_MIB` in the daemon configuration.
+Raising the limit does not allocate that much memory at startup. An enabled SoundFont Note Player
+with no instrument assigned uses only the memory needed by the player itself.
+
+The budget includes instrument data and storage for playback preparation.
+Requirements depend on the processing rate and channel count. All layers and
+original files must fit. An oversized instrument fails to load. Layers are
 never reduced to fit the budget, following
 [EffeTune 2.17.0's capacity validation](https://github.com/Frieve-A/effetune/blob/v2.17.0/js/sfz/service.js).
 Skipped regions, missing samples in a usable partial instrument, and adjustments
@@ -384,12 +412,7 @@ number of asset effects before retrying.
 
 FIR Crossover, 5Band FIR PEQ, Group Delay EQ, and Group Delay PEQ are
 supported. PipeTune regenerates their convolution coefficients from the preset
-parameters and the active sample rate. FIR Crossover follows the preset's Ch
-selection: two selected channels pass through unchanged with zero added latency;
-an even selection from 4 through 16 channels splits the input stereo pair into
-frequency bands. Select All to use a multichannel bus; the default stereo pair
-and other stereo-pair selections pass through even on a wider bus. Mono and
-odd channel selections are omitted with a warning.
+parameters and the active sample rate. [FIR Crossover](#fir-crossover) also depends on the channel selection.
 
 Level Meter, Note Spectrogram, Pitch Meter, Oscilloscope, Spectrogram, Spectrum Analyzer,
 Stereo Meter, Chroma Spiral, and Analog Meter are ignored without warnings. These nine
