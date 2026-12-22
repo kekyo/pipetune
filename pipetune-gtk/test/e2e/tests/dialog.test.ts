@@ -473,6 +473,78 @@ const hideWithKeyboard = async (method: 'escape' | 'close'): Promise<void> => {
 };
 
 describe('PipeTune GTK dialog', () => {
+  it('retains independent status groups and flags new errors while collapsed', async () => {
+    session = await launchPipeTuneGtk();
+    await waitForConnected();
+    const system = await getElement('status-section-system', 'expander');
+    const live = await getElement(
+      'status-section-live-configuration',
+      'expander'
+    );
+    const saved = await getElement(
+      'status-section-saved-configuration',
+      'expander'
+    );
+    const input = await getElement('status-section-input-rates', 'expander');
+    const dsp = await getElement('status-section-dsp-performance', 'expander');
+    const errors = await getElement('status-section-errors', 'expander');
+    for (const section of [system, live])
+      expect(await section.isExpanded()).toBe(true);
+    for (const section of [saved, input, dsp, errors]) {
+      expect(await section.isExpanded()).toBe(false);
+    }
+    expect((await dsp.info()).description).toContain('Warnings: 3');
+    expect((await errors.info()).description).toBe('');
+    await session.publishStatus();
+    await toPass(async () =>
+      expect((await errors.info()).description).toContain('Errors: 1')
+    );
+    expect(await errors.isExpanded()).toBe(false);
+    // The whole header must toggle, including the area past the label.
+    const header = (await errors.capture()).bounds;
+    await (await getElement('mainWindow', 'window')).activate();
+    await session.app.input.moveMouseTo(
+      header.x + header.width - 12,
+      header.y + Math.floor(header.height / 2)
+    );
+    await session.app.input.setMouseButton('left', true);
+    await session.app.input.setMouseButton('left', false);
+    await toPass(async () => expect(await errors.isExpanded()).toBe(true));
+    await waitForLabel('status-errors-configuration', 'E2E manual status 1');
+    await errors.collapse();
+    await system.collapse();
+    await saved.expand();
+    await toPass(async () => {
+      expect(await live.isExpanded()).toBe(true);
+      expect(await saved.isExpanded()).toBe(true);
+      expect(
+        (await (await getWidget('status-saved-preset')).info()).states
+      ).toContain('showing');
+    });
+
+    await selectSettingsPage('processing');
+    await session.publishStatus();
+    await selectSettingsPage('status');
+    expect(await system.isExpanded()).toBe(false);
+    expect(await saved.isExpanded()).toBe(true);
+    await errors.expand();
+    await waitForLabel('status-errors-configuration', 'E2E manual status 2');
+    await hideWithKeyboard('close');
+    await toPass(async () =>
+      expect(await session?.app.getWindowCount()).toBe(0)
+    );
+    await (await session.app.getTrayItem({ id: 'pipetune' })).click();
+    await getWidget('statusList');
+    expect(
+      await (await getElement('status-section-system', 'expander')).isExpanded()
+    ).toBe(false);
+    expect(
+      await (
+        await getElement('status-section-saved-configuration', 'expander')
+      ).isExpanded()
+    ).toBe(true);
+  });
+
   it('uses the preset output width across output modes and clears stale levels', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
@@ -2530,6 +2602,9 @@ describe('PipeTune GTK dialog', () => {
     await waitForConnected();
     const window = await getElement('mainWindow', 'window');
     await window.resizeTo(1200, 740);
+    await (
+      await getElement('status-section-saved-configuration', 'expander')
+    ).expand();
     const savedPreset = await getElement('status-saved-preset', 'label');
     expect((await savedPreset.info()).states).toContain('showing');
     expect(await savedPreset.text()).toBe('e2e.effetune_preset');
@@ -2961,12 +3036,16 @@ describe('PipeTune GTK dialog', () => {
     await session.clearRequests();
     const window = await getElement('mainWindow', 'window');
     const processing = await getElement('processingEnabledSwitch', 'switch');
-    const bounds = await waitForResult(async () => {
-      const capture = await processing.capture();
-      if (capture.clipped)
-        throw new Error('Processing switch is still sliding into view');
-      return capture.bounds;
+    // Wait for the page to finish sliding before choosing drag coordinates.
+    const pane = (await (await getWidget('settingsPane')).capture()).bounds;
+    const page = await getWidget('processingPage');
+    await toPass(async () => {
+      const bounds = (await page.capture()).bounds;
+      expect(bounds.x - pane.x).toBe(
+        pane.x + pane.width - bounds.x - bounds.width
+      );
     });
+    const bounds = (await processing.capture()).bounds;
     await window.activate();
     const centerY = bounds.y + Math.floor(bounds.height / 2);
     const activeX = bounds.x + Math.floor((bounds.width * 3) / 4);

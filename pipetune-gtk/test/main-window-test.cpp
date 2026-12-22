@@ -54,7 +54,7 @@ static bool checkWidgetTypes(const pipetune_gtk::MainWindowUi &ui) {
                "connection summary type differs") &&
          check(GTK_IS_BOX(ui.statusLoadMeterBox),
                "status Load meter host type differs") &&
-         check(GTK_IS_LIST_BOX(ui.statusList),
+         check(GTK_IS_BOX(ui.statusList),
                "status list type differs") &&
          check(GTK_IS_SWITCH(ui.processingEnabledSwitch),
                "processing switch type differs") &&

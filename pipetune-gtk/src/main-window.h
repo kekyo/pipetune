@@ -61,7 +61,7 @@ struct MainWindowUi {
   GtkWidget *connectionSummaryLabel = nullptr;
   /** DSP Load meter host aligned below the connection labels. */
   GtkWidget *statusLoadMeterBox = nullptr;
-  /** Dynamic, always-expanded status section list. */
+  /** Independently expandable groups on the Status page. */
   GtkWidget *statusList = nullptr;
   /** Enables preset processing or selects bypass. */
   GtkWidget *processingEnabledSwitch = nullptr;

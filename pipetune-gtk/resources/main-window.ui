@@ -176,13 +176,12 @@
                         <property name="vexpand">True</property>
                         <property name="shadow-type">none</property>
                         <child>
-                          <object class="GtkListBox" id="statusList">
+                          <object class="GtkBox" id="statusList">
+                            <property name="orientation">vertical</property>
+                            <property name="spacing">6</property>
                             <property name="margin-start">14</property>
                             <property name="margin-end">14</property>
-                            <property name="selection-mode">none</property>
-                            <style>
-                              <class name="status-list"/>
-                            </style>
+                            <property name="margin-bottom">14</property>
                           </object>
                         </child>
                       </object>

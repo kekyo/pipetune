@@ -291,7 +291,7 @@ MainWindowUi createMainWindowUi(GtkApplication *application,
       .statusLoadMeterBox = requiredWidget(
           builder, "statusLoadMeterBox", GTK_TYPE_BOX),
       .statusList =
-          requiredWidget(builder, "statusList", GTK_TYPE_LIST_BOX),
+          requiredWidget(builder, "statusList", GTK_TYPE_BOX),
       .processingEnabledSwitch = requiredWidget(
           builder, "processingEnabledSwitch", GTK_TYPE_SWITCH),
       .presetCombo =
