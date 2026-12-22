@@ -173,6 +173,9 @@ const generateCatalog = () => {
       : 'StructuredParameter{false, {}, {}, 0u}';
     const definitionName = `${base}Definition`;
     const assetCapacities = Array.from({ length: 32 }, () => 0);
+    // The native kernel reserves slot 0 for deterministic validation inputs.
+    // Only assets declared in params.json are needed for playback.
+    if (entry.type === 'JustIntonationPlugin') assetCapacities[0] = 16 * 1024 * 1024;
     for (const asset of spec.assets) {
       assetCapacities[asset.slot] = nativeAssetCapacity(asset);
     }

@@ -2,10 +2,46 @@
 
 ## エフェクトの対象チャンネル
 
-EffeTune 2.20.0のプリセットでエフェクトの対象チャンネルを省略すると、先頭の2チャンネルに効果がかかります。
+EffeTune 2.21.0のプリセットでエフェクトの対象チャンネルを省略すると、先頭の2チャンネルに効果がかかります。
 `pipetune --preset … --channels 1`でモノラル処理を指定した場合の対象は、1チャンネル目です。
 3チャンネル以上をまとめて処理するには、全チャンネルに対応するエフェクトで`A`を選びます。
-[EffeTuneのチャンネル指定](https://github.com/Frieve-A/effetune/blob/v2.20.0/js/audio/dsp-pipeline-descriptor.js)
+[EffeTuneのチャンネル指定](https://github.com/Frieve-A/effetune/blob/v2.21.0/js/audio/dsp-pipeline-descriptor.js)
+
+## Just Intonation
+
+Just Intonationは、和音を構成する音の周波数比を単純な整数比に近づけます。これを純正律といいます。
+伸ばした和音で音のうなりがどう変わるか、オンとオフを切り替えて聴き比べてください。
+EffeTuneで曲の主音を`Key`、長調か短調かを`Mode`に指定してプリセットを保存します。
+ハ長調なら`C`と`Major`、イ短調なら`A`と`Minor`を選びます。初期設定はハ長調です。
+[EffeTuneの設定方法](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/i18n/ja/plugins/modulation.md#just-intonation)
+
+DSPのサンプリング周波数を48 kHzまたは96 kHzにします。対象チャンネルは既定のStereoか、3・4チャンネルなどのペアを選びます。
+モノラルで使うときは既定のままにしてください。処理による遅延は48 kHzで5,963フレーム、96 kHzで11,956フレームです。
+どちらも約124ミリ秒かかるので、映像と音を合わせるときはこの遅延を考慮してください。
+
+警告に周波数が表示されたら、PipeTuneで実際に処理している周波数を確認してください。
+Automaticで対応範囲を外れると、Just Intonationだけを省いて再生を続けます。対応する周波数に戻ると補正が再開します。
+チャンネルの警告が出たら、All、Left、Right、単一のチャンネル番号を指定していないか確認してください。
+処理を省いた項目は「無視」と表示され、遅延も加算されません。
+[対応する周波数とチャンネル](https://github.com/Frieve-A/effetune/blob/v2.21.0/plugins/modulation/just_intonation.js#L14-L25)
+
+## MD Simulator
+
+[MD Simulator](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/i18n/ja/plugins/lofi.md#md-simulator)は、
+録音モードによって処理時間が変わります。48 kHzでの遅延はSPで3,026フレーム、LP2とLP4で3,154フレームです。
+再生中にモードを切り替えると、PipeTuneは並列に処理する音のタイミングを合わせ、PipeWireに新しい遅延を通知します。
+`pipetune --status`の`dspLatencyFrames`で、プリセット全体の遅延をDSPのフレーム数で確認できます。
+
+## VST 3とAudio Unitを含むプリセット
+
+[VST 3](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/i18n/ja/vst3.md)と
+[Audio Unit](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/i18n/ja/au.md)は、EffeTuneで外部のエフェクトや楽器を使うための仕組みです。
+PipeTuneは外部プラグインを実行しません。有効な項目は「無視」と表示して警告し、前後の対応エフェクトを順番に処理します。
+外部音源の楽器が鳴らす音や、外部エフェクトによる音の変化は再現されません。
+
+リモート編集画面には、外部プラグインを省いた状態でエフェクトが並びます。
+前後のエフェクトは個別に編集できます。外部プラグインの保存データはリモート端末に送信しません。
+リモートで設定を変更しても、元のプリセットファイルはそのまま残ります。
 
 ## Live Audio Send／Receiveを含むプリセット
 

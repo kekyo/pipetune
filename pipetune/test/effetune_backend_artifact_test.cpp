@@ -267,7 +267,8 @@ static std::uint32_t findKernelIndex(const BackendApi &api,
 }
 
 static void checkEffeTuneCatalog(const BackendApi &api) {
-  static constexpr std::array<std::string_view, 25> addedTypes = {
+  static constexpr std::array<std::string_view, 26> addedTypes = {
+      "JustIntonationPlugin",
       "GroupDelayPEQPlugin", "MDSimulatorPlugin", "ClickRemoverPlugin",
       "ClipRestorerPlugin", "HumRemoverPlugin", "NoiseReductionPlugin",
       "CrosstalkCancellationPlugin", "NoteSpectrogramPlugin",
@@ -277,11 +278,11 @@ static void checkEffeTuneCatalog(const BackendApi &api) {
       "RhythmAnalyzerPlugin", "AnalogMeterPlugin",
       "AdaptivePredictionEffectPlugin", "SFZNotePlayerPlugin", "SoundFontPlayerPlugin",
       "NetworkReceivePlugin", "NetworkSendPlugin", "HeadphoneEQPlugin", "SpeakerDistortionCorrectionPlugin"};
-  check(api.kernelCount() == 117u,
-        "EffeTune 2.20 backend catalog must contain 117 kernels");
+  check(api.kernelCount() == 118u,
+        "EffeTune 2.21 backend catalog must contain 118 kernels");
   for (const auto typeName : addedTypes) {
     check(findKernelIndex(api, typeName) < api.kernelCount(),
-          "EffeTune 2.20 backend catalog must contain every required kernel");
+          "EffeTune 2.21 backend catalog must contain every required kernel");
   }
   struct Contract {
     std::string_view type;
@@ -290,6 +291,7 @@ static void checkEffeTuneCatalog(const BackendApi &api) {
     std::uint32_t assetBytes;
   };
   for (const auto &contract : std::array{
+           Contract{"JustIntonationPlugin", 0xa30f649bu, 2u, 16u * 1024u * 1024u},
            Contract{"TonalBalanceEQPlugin", 0x0a5d8c64u, 36u, 0u},
            Contract{"RhythmAnalyzerPlugin", 0xf854c585u, 4u, 0u},
            Contract{"AnalogMeterPlugin", 0xad3d461cu, 7u, 0u},
@@ -309,10 +311,10 @@ static void checkEffeTuneCatalog(const BackendApi &api) {
     check(api.kernelParamsHash(index) == contract.hash && definition != nullptr &&
               definition->floatCount == contract.floats &&
               api.kernelParamBytesCapacity(index) == 0u,
-          "EffeTune 2.20 kernels must expose their official parameter layouts");
+          "EffeTune 2.21 kernels must expose their official parameter layouts");
     for (auto slot = 0u; slot < 4u; ++slot)
       check(api.kernelAssetCapacity(index, slot) == (slot == 0u ? contract.assetBytes : 0u),
-            "EffeTune 2.20 kernels must expose their official asset capacities");
+            "EffeTune 2.21 kernels must expose their official asset capacities");
   }
   const auto phaseSelectIndex = findKernelIndex(api, "PhaseSelectEqPlugin");
   check(phaseSelectIndex < api.kernelCount(),

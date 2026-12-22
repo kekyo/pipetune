@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -164,6 +164,34 @@ try {
   });
   await next.receive((m) => m.op === "state" && m.pipeline[0]?.vl === -10);
   assert.equal(JSON.parse(cli("--status")).activePluginCount, 1);
+  cli("rate", "set", "48000", "suggest");
+  await next.request({ op: "chain", pipeline: [{ nm: "MD Simulator", md: "SP (292 kbps)" }] });
+  for (const [md, frames] of [["SP (292 kbps)", 3026], ["LP2 (132 kbps)", 3154],
+                              ["LP4 (66 kbps)", 3154], ["SP (292 kbps)", 3026]]) {
+    await next.request({ op: "params", index: 0, params: { md } });
+    assert.equal(JSON.parse(cli("--status")).dspLatencyFrames, frames);
+  }
+  const tuning = join(process.env.XDG_RUNTIME_DIR, "tuning.effetune_preset");
+  await writeFile(tuning, JSON.stringify([{ nm: "Just Intonation", ch: "34" }]));
+  cli("--load-preset", tuning);
+  for (const rate of ["48000", "44100", "automatic", "192000", "48000"]) {
+    if (rate === "automatic") cli("rate", "set", rate);
+    else cli("rate", "set", rate, "suggest");
+    const status = JSON.parse(cli("--status"));
+    if (rate === "automatic") assert.ok([48000, 96000].includes(status.dspSampleRate));
+    else assert.equal(status.dspSampleRate, Number(rate));
+    const latency = { 48000: 5963, 96000: 11956 }[status.dspSampleRate] ?? 0;
+    assert.equal(status.dspLatencyFrames, latency);
+    assert.equal(status.activePluginCount, latency ? 1 : 0);
+    assert.equal(status.outputPeaks.length, latency ? 4 : 2);
+    assert.equal(status.presetEntries[0].state, latency ? "enabled" : "ignored");
+  }
+  await next.request({ op: "params", index: 0, params: { ch: "A" } });
+  assert.equal(JSON.parse(cli("--status")).activePluginCount, 0);
+  assert.equal(JSON.parse(cli("--status")).dspLatencyFrames, 0);
+  await next.request({ op: "params", index: 0, params: { ch: "34" } });
+  assert.equal(JSON.parse(cli("--status")).dspLatencyFrames, 5963);
+  await next.request({ op: "chain", pipeline: [{ nm: "Volume", en: true, vl: -10 }] });
   cli("rate", "set", "96000", "suggest");
   assert.equal(
     (await next.request({ op: "get" }, "state")).pipeline[0].vl,
@@ -215,12 +243,49 @@ try {
 
   const library = join(process.env.XDG_CONFIG_HOME, "effetune");
   await mkdir(library, { recursive: true });
+  const mixed = [
+    { nm: "Volume", en: true, vl: -2 },
+    { nm: "VST 3", en: true, kd: "inst", st: "private-vst" },
+    { nm: "Audio Unit", en: true, kd: "fx", st: "private-au" },
+    { nm: "Volume", en: true, vl: -3 },
+  ];
   await writeFile(
     join(library, "effetune_presets.json"),
-    JSON.stringify({ Metered: { plugins: metered } }),
+    JSON.stringify({ Metered: { plugins: metered }, Mixed: { plugins: mixed } }),
   );
   assert.ok((await next.request({ op: "listPresets" }, "presets")).names.includes("Metered"));
   assert.deepEqual((await next.request({ op: "getPreset", name: "Metered" }, "preset")).pipeline, metered);
+
+  const visible = [mixed[0], mixed[3]];
+  const mixedPath = join(process.env.XDG_RUNTIME_DIR, "mixed.effetune_preset");
+  await writeFile(mixedPath, JSON.stringify(mixed));
+  cli("--load-preset", mixedPath);
+  const pushed = await observer.receive((msg) => msg.op === "state" && msg.pipeline[0]?.vl === -2);
+  assert.deepEqual(pushed.pipeline, visible);
+  const hello = await next.request({ op: "hello", v: 1 }, "state");
+  assert.deepEqual(hello.pipeline, visible);
+  assert.ok(!hello.effects.includes("VST 3") && !hello.effects.includes("Audio Unit"));
+  assert.deepEqual((await next.request({ op: "getPreset", name: "Mixed" }, "preset")).pipeline, visible);
+  await next.request({ op: "params", index: 1, params: { vl: -8 } });
+  const edited = (await observer.request({ op: "get" }, "state")).pipeline;
+  assert.deepEqual(edited, [visible[0], { ...visible[1], vl: -8 }]);
+  edited[0].vl = -9;
+  await observer.request({ op: "chain", pipeline: edited });
+  assert.deepEqual((await next.request({ op: "get" }, "state")).pipeline, edited);
+  await next.request({ op: "params", index: 2, params: { vl: -1 } }, null, false);
+  for (const stage of mixed.slice(1, 3))
+    await next.request({ op: "chain", pipeline: [stage] }, null, false);
+  assert.deepEqual(JSON.parse(cli("--status")).presetEntries.map((item) => item.name), mixed.map((item) => item.nm));
+  assert.equal(await readFile(mixedPath, "utf8"), JSON.stringify(mixed));
+  await next.request({ op: "chain", pipeline: [edited[0]] });
+  const shortened = JSON.parse(cli("--status")).presetEntries;
+  assert.deepEqual(shortened.map((item) => item.name), ["Volume", "VST 3", "Audio Unit"]);
+  assert.deepEqual(shortened.map((item) => item.state), ["enabled", "ignored", "ignored"]);
+  mixed[3].vl = -5;
+  await writeFile(mixedPath, JSON.stringify(mixed));
+  const reloaded = await observer.receive((msg) => msg.op === "state" && msg.pipeline.at(-1)?.vl === -5);
+  assert.deepEqual(reloaded.pipeline, visible);
+  assert.equal(JSON.parse(cli("--status")).activePluginCount, 2);
 
   const widePreset = join(process.env.XDG_RUNTIME_DIR, "wide.effetune_preset");
   const matrix = [{ nm: "Matrix", en: true, mx: "0213", ch: "A" }];

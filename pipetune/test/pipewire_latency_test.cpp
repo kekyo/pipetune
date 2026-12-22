@@ -4,6 +4,7 @@
  * https://github.com/kekyo/pipetune/
  */
 #include "pipewire_latency.h"
+#include "sample_rate_converter.h"
 
 #include <spa/param/latency-utils.h>
 #include <spa/pod/builder.h>
@@ -126,8 +127,27 @@ static bool testProcessLatencyOwnershipTracksDynamicChanges() {
                "a null ProcessLatency parameter must not match");
 }
 
+static bool testModeLatencyAtStreamRate() {
+  auto state = pipetune::PipeWireLatencyState{};
+  const auto bridge = pipetune::measureSampleRateBridgeDelay(48000, 96000);
+  if (!check(!bridge.error && bridge.delayFrames > 0, "measure the converter delay")) return false;
+  for (const auto frames : {3026u, 3154u, 3154u, 3026u, 5963u, 0u}) {
+    const auto delay = pipetune::calculatePipeWireProcessLatency(frames, 48000, 0, 48000);
+    state.setProcessLatencyFrames(delay.frames);
+    if (!check(delay.valid && state.processLatency().rate == frames,
+               "PipeWire must follow changes to the applied DSP latency")) return false;
+  }
+  for (const auto frames : {11956u, 0u}) {
+    const auto delay = pipetune::calculatePipeWireProcessLatency(frames, 96000, bridge.delayFrames, 48000);
+    state.setProcessLatencyFrames(delay.frames);
+    if (!check(delay.valid && state.processLatency().rate == frames / 2 + bridge.delayFrames,
+               "the 48 kHz stream must retain converter delay even when tuning is bypassed")) return false;
+  }
+  return true;
+}
+
 int main() {
-  return testProcessLatencyUsesNegotiatedStreamFrames() &&
+  return testModeLatencyAtStreamRate() && testProcessLatencyUsesNegotiatedStreamFrames() &&
                  testPortLatencyPropagatesThroughProcessingDelay() &&
                  testProcessLatencyOwnershipTracksDynamicChanges()
              ? 0

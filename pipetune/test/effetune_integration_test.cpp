@@ -144,8 +144,16 @@ static void testMatrixReset(const pipetune::DspBackendApi &api) {
 
 int main(int argc, char **argv) {
   if (argc != 2) return 2;
-  check(pipetune::effetuneVersion() == "2.20.0", "the embedded app version must be 2.20.0");
-  check(pipetune::generatedDspCatalog().size() == 117, "the app catalog must contain 117 DSPs");
+  check(pipetune::effetuneVersion() == "2.21.0", "the embedded app version must be 2.21.0");
+  check(pipetune::generatedDspCatalog().size() == 118, "the app catalog must contain 118 DSPs");
+  const auto *tuning = pipetune::findDspByDisplayName("Just Intonation");
+  if (check(tuning && tuning->typeName == "JustIntonationPlugin", "Just Intonation must be registered")) {
+    const auto defaults = pipetune::packDspParameters(*tuning, nullptr);
+    check(defaults.error.empty() && defaults.floats == std::vector<float>{0, 0},
+          "Just Intonation must default to C Major");
+    check(tuning->assetCapacities[0] == 16u * 1024u * 1024u && !tuning->requiresExternalAssets,
+          "Just Intonation's validation slot must not require a file for playback");
+  }
   struct Contract {
     const char *type;
     std::uint32_t hash;

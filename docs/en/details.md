@@ -2,10 +2,46 @@
 
 ## Effect channels
 
-When an EffeTune 2.20.0 preset omits an effect's channel selection, the effect applies to the first two channels.
+When an EffeTune 2.21.0 preset omits an effect's channel selection, the effect applies to the first two channels.
 In mono mode (`pipetune --preset … --channels 1`), it applies to the sole channel.
 To process three or more channels together, select `A` on an effect that supports all channels.
-[EffeTune channel selection](https://github.com/Frieve-A/effetune/blob/v2.20.0/js/audio/dsp-pipeline-descriptor.js)
+[EffeTune channel selection](https://github.com/Frieve-A/effetune/blob/v2.21.0/js/audio/dsp-pipeline-descriptor.js)
+
+## Just Intonation
+
+Just intonation tunes the notes of a chord toward simple whole-number frequency ratios.
+Switch the effect on and off during a sustained chord and listen for changes in beating.
+In EffeTune, set `Key` to the tonic and `Mode` to major or minor, then save the preset.
+Choose `C` and `Major` for C major or `A` and `Minor` for A minor. The default is C major.
+[EffeTune settings](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/plugins/modulation.md#just-intonation)
+
+Use a DSP sample rate of 48 or 96 kHz. Leave the channel selection at Stereo or select a pair such as channels 3 and 4.
+Keep the default selection for mono. The effect adds 5,963 frames at 48 kHz or 11,956 frames at 96 kHz.
+Allow about 124 ms for this delay when synchronizing audio with video.
+
+If a warning mentions the sample rate, check PipeTune's current DSP rate.
+In Automatic mode, playback continues without Just Intonation at other rates.
+Tuning resumes when the rate returns to 48 or 96 kHz.
+For a channel warning, check whether the preset selects All, Left, Right or a single channel number.
+A skipped effect appears as Ignored and adds no delay.
+[Supported rates and channels](https://github.com/Frieve-A/effetune/blob/v2.21.0/plugins/modulation/just_intonation.js#L14-L25)
+
+## MD Simulator
+
+[MD Simulator](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/plugins/lofi.md#md-simulator)
+adds 3,026 frames of latency in SP mode and 3,154 in LP2 and LP4 at 48 kHz.
+When you switch modes during playback, PipeTune aligns parallel audio paths and reports the new latency to PipeWire.
+Check `dspLatencyFrames` in `pipetune --status` for the total preset delay in DSP frames.
+
+## Presets with VST 3 or Audio Unit plug-ins
+
+[VST 3](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/vst3.md) and
+[Audio Unit](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/au.md) let EffeTune use external effects and instruments.
+PipeTune skips these plug-ins, marks enabled ones as Ignored with a warning, and processes the surrounding effects in order.
+You will hear neither the sound of an external instrument nor the changes made by an external effect.
+
+The remote editor omits external plug-ins. You can edit the supported effects on either side individually.
+PipeTune keeps the plug-ins' saved state on the host and leaves the original preset file unchanged.
 
 ## Presets with Live Audio Send or Receive
 
