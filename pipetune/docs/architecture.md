@@ -402,11 +402,20 @@ The generated catalog packs JSON parameters into the exact native ABI expected
 by EffeTune. Tests compare those packed parameters with EffeTune's JavaScript
 packer and compare native PCM output with EffeTune's parity corpus.
 
-The pinned EffeTune 2.20.0 registry contains 117 native kernels. PipeTune supports
+The pinned EffeTune 2.21.0 registry contains 118 native kernels. PipeTune supports
 its 16-channel Multi Channel Panel layout, individual channels through 16,
 paired routes through 15/16, and hexadecimal Matrix routes.
-An omitted or null [channel selection](https://github.com/Frieve-A/effetune/blob/v2.20.0/js/audio/dsp-pipeline-descriptor.js)
+An omitted or null [channel selection](https://github.com/Frieve-A/effetune/blob/v2.21.0/js/audio/dsp-pipeline-descriptor.js)
 selects channel 1 for a mono pipeline and the first stereo pair for wider pipelines.
+
+Just Intonation follows the [DSP rate and channel restrictions](https://github.com/Frieve-A/effetune/blob/v2.21.0/plugins/modulation/just_intonation.js#L14-L25).
+Only eligible stages contribute to the inferred channel layout and compensated latency.
+MD Simulator reports [mode-dependent latency](https://github.com/Frieve-A/effetune/blob/v2.21.0/dsp/plugins/lofi/md_simulator/kernel.cpp#L170-L178).
+A live mode change and its compensation take effect at the same block boundary.
+
+The remote editor sees only the pipeline after omitting [externally hosted plug-ins](https://github.com/Frieve-A/effetune/blob/v2.21.0/js/native/plugin-host-formats.js).
+Remote indices address this visible sequence. The local recipe retains the original VST 3 and Audio Unit
+stages and their saved state across edits. PipeTune never loads these plug-ins.
 
 PipeTune can load MD Simulator and all nine effects added in 2.5.0. It regenerates and stages the
 convolution assets for FIR Crossover, 5Band FIR PEQ, Group Delay EQ, and Group
@@ -418,7 +427,7 @@ balance selection alongside frequency and phase.
 Live Audio Send and Receive mark host-managed network transport. PipeTune reports enabled markers as
 Ignored with a warning and displays disabled markers as Off. The local graph derives its channel count,
 bus routing, and latency from the effects that actually process PipeWire audio.
-[Upstream control plugins](https://github.com/Frieve-A/effetune/blob/v2.20.0/docs/plugins/control.md)
+[Upstream control plugins](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/plugins/control.md)
 
 Tonal Balance EQ and Rhythm Analyzer use the normal preset pipeline with no
 external assets and zero reported latency. Rhythm remains active with its
@@ -472,7 +481,7 @@ for the upstream port map and replacement boundary.
 
 Distortion Correction uses the fitted coefficients in the measurement backup. It maps
 selected channels to their physical speaker indices so a preset can apply correction to
-a single speaker or pair. [Upstream playback contract](https://github.com/Frieve-A/effetune/blob/v2.20.0/plugins/others/speaker_distortion_correction.js)
+a single speaker or pair. [Upstream playback contract](https://github.com/Frieve-A/effetune/blob/v2.21.0/plugins/others/speaker_distortion_correction.js)
 
 Room EQ and Crosstalk Cancellation use measurements whose root object omits `effectPipeline`.
 Room EQ rejects an ineligible selection before replacing the active graph. Crosstalk Cancellation

@@ -2,11 +2,11 @@
 
 ## Boundary and replacement policy
 
-PipeTune's native DSP engine follows the EffeTune application tag v2.20.0, commit
-`06e29d842006db071fe6f13bca7a6138737b0921`. The C++20 libraries in
+PipeTune's native DSP engine follows the EffeTune application tag v2.21.0, commit
+`0f86fb39590dd36cf41f939cb08df7b969484fd2`. The C++20 libraries in
 `asset-preparation/` adapt the JavaScript preparation needed before the upstream
 native kernels can run. The SFZ bank and generator preparation inherited from 2.17.0
-matches the 2.20.0 packer for PipeTune's supported resident instruments.
+matches the 2.21.0 packer for PipeTune's supported resident instruments.
 The cache key includes the source identity and preparation contract. PipeTune
 can reuse resident SFZ banks cached by the 2.18.0 build.
 The libraries accept values, source text, and decoded PCM in
@@ -19,7 +19,7 @@ In particular, `sfz_asset_loader.cpp` does not implement SFZ opcodes, region
 selection rules, or numeric bank offsets. This keeps an eventual upstream C++
 replacement local to the preparation library and its value adapter. Such an
 upstream port is a possible future integration.
-The [2.20.0 native audio host](https://github.com/Frieve-A/effetune/blob/v2.20.0/native/audio-engine/host/assets.cpp)
+The [2.21.0 native audio host](https://github.com/Frieve-A/effetune/blob/v2.21.0/native/audio-engine/host/assets.cpp)
 accepts prepared payloads. Measurement lookup, filter design and instrument conversion
 remain the caller's responsibility.
 
