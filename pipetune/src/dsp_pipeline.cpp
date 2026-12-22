@@ -969,6 +969,8 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
       co_return fail(nodeError(index, "has an unsupported channel selection"),
                        std::move(warnings));
     }
+    // EffeTune's default pair (-1) has no route on a mono bus.
+    if (channelSpec == -1 && options.maxChannels == 1u) channelSpec = 0;
 
     if ((node.name == "Bass Extender" || node.name == "Adaptive Prediction") &&
         selectedProcessingChannels(channelSpec, options.maxChannels) > 2u) {

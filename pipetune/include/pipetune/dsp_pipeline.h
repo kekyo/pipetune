@@ -257,6 +257,8 @@ struct PipelineLoadResult {
  * This includes Pitch Meter and Chroma Spiral. Bass Extender requires one or
  * two selected channels. Bass Management requires explicit All selection and
  * valid subwoofer routes; its Linear filters are generated from the preset.
+ * An omitted channel selects the sole channel in a mono pipeline or the
+ * first stereo pair otherwise.
  * The selected processing width is preserved for Spatial Mapper. When channel
  * inference is enabled, the preset determines the prepared processing width
  * and final main-bus width from its declared topology at load time.
