@@ -107,6 +107,15 @@ struct ActiveNode {
   std::uint8_t inputBus;
   std::uint8_t outputBus;
   std::int8_t channelSpec;
+  bool enabled = true;
+};
+
+struct LatencyEdit {
+  et_instance instance;
+  std::uint32_t hash;
+  std::vector<float> before;
+  std::vector<float> after;
+  bool resume;
 };
 
 // These records are control-side only. Keep each reservation and cache pin
@@ -144,8 +153,9 @@ struct DspPipeline::Impl {
   bool rendered = false;
 
   std::uint32_t fadeFrames() const noexcept { return static_cast<std::uint32_t>(sampleRate * 0.005F); }
-  bool publishRoute(DspOwner owner, std::span<const std::uint8_t> descriptor, cardio::cancellation cancellation);
-  std::size_t activePluginCount = 0;
+  bool publishRoute(DspOwner owner, std::span<const std::uint8_t> descriptor,
+                    cardio::cancellation cancellation, const LatencyEdit *edit = nullptr);
+  std::atomic<std::size_t> activePluginCount{0};
   std::vector<PresetEntry> presetEntries;
   std::shared_ptr<const std::string> presetRecipe;
   PipelineLoadContext loadContext;
@@ -174,6 +184,8 @@ struct DspPipelineEdit::Data {
   std::vector<std::size_t> order;
   std::shared_ptr<const std::string> proposed;
   bool matchRoutes(yyjson_val *before, yyjson_val *after);
+  bool prepareLatencyEdit(yyjson_val *before, yyjson_val *after);
+  std::optional<LatencyEdit> timing;
   std::size_t index = SIZE_MAX;
   std::unique_ptr<DspPipeline::Impl> candidate;
   AssetMemoryReservation working;
@@ -650,7 +662,7 @@ static std::vector<std::uint8_t> buildDescriptor(std::span<const ActiveNode> nod
   for (auto index = std::size_t{0}; index < nodes.size(); ++index) {
     const auto offset = kPipelineDescriptorHeaderBytes + index * kPipelineDescriptorNodeBytes;
     writeUint32(descriptor, offset, nodes[index].instance);
-    descriptor[offset + 4] = 1;
+    descriptor[offset + 4] = nodes[index].enabled;
     descriptor[offset + 5] = nodes[index].inputBus;
     descriptor[offset + 6] = nodes[index].outputBus;
     descriptor[offset + 7] = static_cast<std::uint8_t>(nodes[index].channelSpec);
@@ -799,7 +811,7 @@ std::uint32_t DspPipeline::latencyFrames() const noexcept {
 }
 
 std::size_t DspPipeline::activePluginCount() const noexcept {
-  return implementation_ == nullptr ? 0 : implementation_->activePluginCount;
+  return implementation_ == nullptr ? 0 : implementation_->activePluginCount.load();
 }
 
 std::optional<DspBackendKind> DspPipeline::backendKind() const noexcept {
@@ -1421,23 +1433,57 @@ bool DspPipelineEdit::Data::matchRoutes(yyjson_val *before, yyjson_val *after) {
   return true;
 }
 
+bool DspPipelineEdit::Data::prepareLatencyEdit(yyjson_val *before, yyjson_val *after) {
+  auto &route = routes[index];
+  if (!route.instance) return false;
+  auto *oldNode = yyjson_arr_get(before, index), *newNode = yyjson_arr_get(after, index);
+  auto *name = yyjson_obj_get(newNode, "nm");
+  if (!yyjson_equals_str(name, "MD Simulator") && !yyjson_equals_str(name, "Just Intonation")) return false;
+  for (const auto *key : {"nm", "ch", "ib", "ob"}) {
+    auto *left = yyjson_obj_get(oldNode, key), *right = yyjson_obj_get(newNode, key);
+    if (left != right && (!left || !right || !yyjson_equals(left, right))) return false;
+  }
+  const auto *definition = findDspByDisplayName(yyjson_get_str(name));
+  auto previous = packDspParameters(*definition, oldNode);
+  auto next = packDspParameters(*definition, newNode);
+  if (!previous.error.empty() || !next.error.empty()) return false;
+  const auto enabled = yyjson_is_true(yyjson_obj_get(newNode, "en"));
+  timing = LatencyEdit{route.instance, definition->hash, std::move(previous.floats),
+                       std::move(next.floats), enabled && !route.enabled};
+  route.enabled = enabled;
+  return true;
+}
+
 // A stale plan never changes the engine. Re-capture the actual kernel latencies
 // and rebuild the delay lines once before falling back to a fresh pipeline.
 bool DspPipeline::Impl::publishRoute(DspOwner owner, std::span<const std::uint8_t> descriptor,
-                                     cardio::cancellation cancellation) {
+                                     cardio::cancellation cancellation, const LatencyEdit *edit) {
   const auto &api = *dspBackendApi(*backend).live;
   const auto change = std::unique_ptr<pipetune_route_change, decltype(api.deleteRoute)>(
       api.newRoute(), api.deleteRoute);
   if (!change) return false;
+  const auto stage = [&](const std::vector<float> &values) {
+    return api.instanceSetParams(engine, edit->instance, values.data(), values.size(), edit->hash, 0);
+  };
   for (auto attempt = 0; attempt < 2; ++attempt) {
     auto status = et_status{ET_ERR_STATE};
     if (!owner.run([&] {
-          status = api.captureRoute(engine, change.get(), descriptor.data(), descriptor.size());
+          // MD Simulator reports staged latency immediately. Keep rendering
+          // the old mode until its replacement compensation is ready.
+          if (edit && (status = stage(edit->after)) != ET_OK) return;
+          status = api.captureRoute(engine, change.get(),
+              descriptor.empty() ? nullptr : descriptor.data(), descriptor.size());
+          if (edit && stage(edit->before) != ET_OK) status = ET_ERR_STATE;
         }) || status != ET_OK || api.prepareRoute(change.get()) != ET_OK) return false;
     if (!owner.publish(cancellation, [&] {
           auto gate = std::uint32_t{};
+          if (edit && edit->resume && (status = api.instanceReset(engine, edit->instance)) != ET_OK) return;
+          if (edit && (status = stage(edit->after)) != ET_OK) return;
           status = api.publishRoute(engine, change.get(), &gate);
-          if (status != ET_OK) return;
+          if (status != ET_OK) {
+            if (edit) stage(edit->before);
+            return;
+          }
           if (gate && rendered) transition.start(0, fadeFrames());
           latencyFrames.store(api.pipelineLatency(engine), std::memory_order_release);
         })) return false;
@@ -1505,7 +1551,11 @@ cardio::promise<bool> DspPipelineEdit::prepare(std::shared_ptr<const std::string
       const auto result = std::move(co_await build(recipe, edit.options, edit.backend, edit.context, cancellation, &edit));
       if (!result.error.empty() || !edit.candidate ||
           edit.candidate->presetEntries[edit.index].state != PresetEntryState::enabled) co_return false;
-    } else if (dependenciesChanged || !edit.matchRoutes(oldList, newList)) co_return false;
+    } else {
+      if (dependenciesChanged) co_return false;
+      const auto timed = changes == 1 && edit.prepareLatencyEdit(oldList, newList);
+      if (!timed && !edit.matchRoutes(oldList, newList)) co_return false;
+    }
     if (reload) {
       const auto latest = std::move(co_await readAssetFile(path, kMaximumPresetBytes, cancellation));
       if (latest.size() != recipe->size() ||
@@ -1528,6 +1578,25 @@ bool DspPipelineEdit::commit(DspPipelineSlot &slot, DspOwner owner, cardio::canc
   auto &live = *slot.current_->implementation_;
   if (live.presetRecipe != edit.original || live.backend != edit.backend) return false;
   cancellation.throw_if_cancellation_requested();
+  if (edit.timing) {
+    auto &route = live.records[edit.index].route;
+    const auto enabled = edit.routes[edit.index].enabled;
+    auto descriptor = std::vector<std::uint8_t>{};
+    if (enabled != route.enabled) {
+      auto nodes = std::vector<ActiveNode>{};
+      for (const auto &item : edit.routes) if (item.instance) nodes.push_back(item);
+      descriptor = buildDescriptor(nodes);
+    }
+    if (!live.publishRoute(owner, descriptor, cancellation, &*edit.timing)) return false;
+    if (enabled != route.enabled) {
+      route.enabled = enabled;
+      if (enabled) ++live.activePluginCount;
+      else --live.activePluginCount;
+      live.presetEntries[edit.index].state = enabled ? PresetEntryState::enabled : PresetEntryState::off;
+    }
+    live.presetRecipe = edit.proposed;
+    return true;
+  }
   if (!edit.order.empty()) {
     auto active = std::vector<ActiveNode>{};
     for (const auto &route : edit.routes) if (route.instance) active.push_back(route);

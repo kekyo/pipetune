@@ -164,9 +164,15 @@ try {
   });
   await next.receive((m) => m.op === "state" && m.pipeline[0]?.vl === -10);
   assert.equal(JSON.parse(cli("--status")).activePluginCount, 1);
+  cli("rate", "set", "48000", "suggest");
+  await next.request({ op: "chain", pipeline: [{ nm: "MD Simulator", md: "SP (292 kbps)" }] });
+  for (const [md, frames] of [["SP (292 kbps)", 3026], ["LP2 (132 kbps)", 3154],
+                              ["LP4 (66 kbps)", 3154], ["SP (292 kbps)", 3026]]) {
+    await next.request({ op: "params", index: 0, params: { md } });
+    assert.equal(JSON.parse(cli("--status")).dspLatencyFrames, frames);
+  }
   const tuning = join(process.env.XDG_RUNTIME_DIR, "tuning.effetune_preset");
   await writeFile(tuning, JSON.stringify([{ nm: "Just Intonation", ch: "34" }]));
-  cli("rate", "set", "48000", "suggest");
   cli("--load-preset", tuning);
   for (const rate of ["48000", "44100", "automatic", "192000", "48000"]) {
     if (rate === "automatic") cli("rate", "set", rate);

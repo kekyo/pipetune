@@ -487,6 +487,65 @@ static bool testRouteEdits(const std::filesystem::path &directory) {
   return check(changed && peaks == 1, "reordering must change clipping and deliver the pending impulse once");
 }
 
+static bool testLiveLatencyChanges(const std::filesystem::path &directory) {
+  const auto path = directory / "retime.effetune_preset";
+  const auto recipe = [](std::string_view mode) {
+    const auto effect = mode == "on" || mode == "off" ?
+        std::string(R"({"nm":"Just Intonation","en":)") + (mode == "on" ? "true}" : "false}") :
+        std::string(R"({"nm":"MD Simulator","mx":0,"md":")") + std::string(mode) + R"("})";
+    return "[" + effect + R"(,{"nm":"Delay","ch":"34","ds":20,"mx":100,"fb":0,"dp":0,"hd":20000,"ld":20}])";
+  };
+  const auto load = [&](const std::string &json) {
+    std::ofstream(path) << json;
+    return pipetune::loadDspPipeline(path, {48000, 4, 128}).pipeline;
+  };
+  using Mode = std::pair<std::string_view, unsigned>;
+  for (const auto &modes : {std::vector<Mode>{{"SP (292 kbps)", 3026}, {"LP2 (132 kbps)", 3154},
+                                {"LP4 (66 kbps)", 3154}, {"SP (292 kbps)", 3026}},
+                            std::vector<Mode>{{"on", 5963}, {"off", 0}, {"on", 5963}}}) {
+    auto initial = load(recipe(modes.front().first));
+    if (!check(initial && initial->latencyFrames() == modes.front().second, "initial DSP latency")) return false;
+    auto slot = pipetune::DspPipelineSlot(std::move(initial));
+    auto at = 0u;
+    for (auto step = 1u; step < modes.size(); ++step) {
+      const auto [mode, latency] = modes[step];
+      const auto next = std::make_shared<const std::string>(recipe(mode));
+      auto fresh = load(*next);
+      if (!check(fresh && fresh->latencyFrames() == latency, "latency of a freshly loaded mode")) return false;
+      for (auto start = 0u; start < 8192; start += 128) {
+        if (start == 128) {
+          auto edit = pipetune::DspPipelineEdit(slot);
+          if (!pipetune::runPreparation<bool>([&] { return edit.prepare(next, {}, {}); }) ||
+              !edit.commit(slot, {}, {})) slot.replace(load(*next));
+          if (!check(slot.activeLatencyFrames() == latency, "a live mode change must publish its latency")) return false;
+        }
+        // The third channel has an impulse in flight at the edit. Its 20 ms
+        // delay places it beyond the transition fade even with no compensation.
+        // The first and fourth get simultaneous impulses after the transition.
+        auto pcm = std::array<float, 512>{};
+        if (start == 0) pcm[256] = 1;
+        if (start == 1024) pcm[0] = pcm[384] = 0.5F;
+        auto reference = pcm;
+        if (!check(slot.process(pcm, 4, 128, at / 48000.0) == pipetune::ProcessStatus::ok &&
+                   fresh->process(reference, 4, 128, start / 48000.0) == pipetune::ProcessStatus::ok,
+                   "render live and freshly loaded latency paths")) return false;
+        for (auto i = 0u; i < 128; ++i) {
+          if (!approximately(pcm[256 + i], start + i == 960 + latency ? 1.0F : 0.0F)) {
+            std::cerr << mode << " frame " << start + i << " pending impulse " << pcm[256 + i]
+                      << " fresh " << reference[256 + i] << " due " << 960 + latency << '\n';
+            return false;
+          }
+          if (!check(approximately(pcm[i], reference[i]) && approximately(pcm[384 + i], reference[384 + i]) &&
+                     approximately(pcm[i], start + i == 1024 + latency ? 0.5F : 0.0F),
+                     "live processing and compensated channels must align with a fresh pipeline")) return false;
+        }
+        at += 128;
+      }
+    }
+  }
+  return true;
+}
+
 static bool testEditPreservesReverbTail(const std::filesystem::path &directory) {
   const auto path = directory / "remote-tail.effetune_preset";
   const auto recipe = [](int gain) {
@@ -1102,7 +1161,8 @@ int main() {
   const auto dcOffset = writeDcOffsetPreset(directory);
   const auto delay = writeDelayPreset(directory);
   const auto tubeSimulator = writeTubeSimulatorPreset(directory);
-  const auto passed = testRouteEdits(directory) && testEditPreservesReverbTail(directory) && testMatrixResetRoutes(directory) && testMatrixIdleResume(directory) &&
+  const auto passed = testLiveLatencyChanges(directory) && testRouteEdits(directory) &&
+                      testEditPreservesReverbTail(directory) && testMatrixResetRoutes(directory) && testMatrixIdleResume(directory) &&
                       testMeasurementIdlePolicy(directory) && testBassManagementIdlePolicy(directory) && testAttackBassIdlePolicy(directory) && testTvIdlePolicy(directory) && testReplacementChangesPcm(positive, negative) &&
                       testBypassDoesNotReportDspWork() &&
                       testActivePipelineLatencyTracksReplacement(
