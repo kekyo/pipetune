@@ -475,7 +475,9 @@ if(BUILD_TESTING)
     pipetune_dsp_backend_tests PRIVATE pipetune_core)
   add_dependencies(
     pipetune_dsp_backend_tests
-    ${PIPETUNE_DSP_BACKEND_TARGETS})
+    pipetune_test_dsp_backend_copies
+    pipetune_dsp_backend_wrong_abi_fixture
+    pipetune_dsp_backend_missing_symbol_fixture)
   if(MSVC)
     target_compile_options(pipetune_dsp_backend_tests PRIVATE /W4 /WX)
   else()
