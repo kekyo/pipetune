@@ -759,6 +759,11 @@ See [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html).
 
 ## History
 
+- 2.20.0
+  - Updated the DSP engine to EffeTune 2.20.0. Effects with no [channel selection](./docs/en/details.md#effect-channels) now process the first two channels, or the only channel in mono mode.
+  - During [remote DSP editing](#editing-dsp-from-another-device-experimental), PipeTune can now preserve echoes and reverb tails in unchanged effects when you reorder the chain or replace a single impulse response, filter, or SFZ instrument.
+  - The [settings window](#pipetune-settings-window) now opens on the `Status` tab. You can expand sections independently to compare live and saved settings. Even when collapsed, each section shows how many items have warnings or errors.
+  - The [output level meters](#level-meters) now stay visible below the DSP load bar on every tab. In multiple mode, the DSP and mixed levels for each channel line up vertically.
 - 2.19.0
   - Added [virtual output routing](#using-a-virtual-output) with `pipetune setup --virtual-output`. You can select `PipeTune Processed Audio` in the desktop sound settings and choose your speakers or USB DAC in PipeTune. The desktop still controls each device's volume and mute.
   - Updated the DSP engine to EffeTune 2.19.0. PipeTune now applies the master gain saved in 15Band PEQ presets.
