@@ -5,6 +5,7 @@
  */
 #include "dsp_pipeline_edit.h"
 #include "preparation_dispatcher.h"
+#include "remote_editor.h"
 #include "dsp_idle_runtime_state.h"
 
 #include "pipetune/dsp_backend.h"
@@ -485,6 +486,53 @@ static bool testRouteEdits(const std::filesystem::path &directory) {
     }
   }
   return check(changed && peaks == 1, "reordering must change clipping and deliver the pending impulse once");
+}
+
+static bool testMixedRemoteEdits(const std::filesystem::path &directory) {
+  const auto path = directory / "mixed.effetune_preset";
+  std::ofstream(path) << R"({"pipeline":[
+    {"name":"Volume","parameters":{"vl":0}},
+    {"name":"VST 3","channel":"1516","parameters":{"kd":"fx","st":"body-vst"}},
+    {"nm":"Audio Unit","kd":"inst","st":"body-au"},
+    {"nm":"Volume","vl":0},{"nm":"Polarity Inversion"},{"nm":"MD Simulator","ob":1}
+  ]})";
+  auto loaded = pipetune::loadDspPipeline(path, {48000, 2, 32, true});
+  if (!check(loaded.pipeline && loaded.pipeline->maxChannels() == 2 &&
+             loaded.pipeline->activePluginCount() == 4 && loaded.warnings.size() == 2 &&
+             loaded.warnings[0].nodeIndex == 1 && loaded.warnings[1].nodeIndex == 2,
+             "external plug-ins must warn without reserving channels")) return false;
+  auto slot = pipetune::DspPipelineSlot(std::move(loaded.pipeline));
+  auto editor = pipetune::RemoteEditor{
+    [&] { return pipetune::RemotePipelineSnapshot{slot.recipe(), false}; },
+    [&](std::shared_ptr<const std::string> recipe, std::optional<bool>, cardio::cancellation)
+        -> cardio::promise<std::string> {
+      if (slot.updateParameters(recipe)) co_return std::string{};
+      auto edit = pipetune::DspPipelineEdit(slot);
+      if (co_await edit.prepare(recipe, {}, {}) && edit.commit(slot, {}, {})) co_return std::string{};
+      co_return "edit rejected";
+    }};
+  if (!check(editor.refresh().find("body-") == std::string::npos, "state must omit native plug-in data")) return false;
+  for (const auto index : {0, 1}) {
+    const auto reply = pipetune::runPreparation<pipetune::RemoteReply>([&] {
+      return editor.request(std::string(R"({"seq":1,"op":"params","index":)") +
+          std::to_string(index) + R"(,"params":{"vl":-6}})", {});
+    });
+    if (!check(reply.ack.find(R"("ok":true)") != std::string::npos &&
+               slot.recipe()->find("body-vst") != std::string::npos && slot.recipe()->find("body-au") != std::string::npos,
+               "visible stage indices must preserve both local plug-in states")) return false;
+    auto pcm = std::array<float, 64>{};
+    for (auto block = 0; block < 100; ++block) {
+      pcm.fill(0.5F);
+      if (slot.process(pcm, 2, 32, block / 1500.0) != pipetune::ProcessStatus::ok) return false;
+    }
+    if (!check(approximately(pcm.back(), -0.5F * std::pow(10.0F, -6.0F * (index + 1) / 20)),
+               "both sides of an omitted plug-in must apply their own gain and retain polarity")) return false;
+  }
+  const auto mode = pipetune::runPreparation<pipetune::RemoteReply>([&] {
+    return editor.request(R"json({"seq":2,"op":"params","index":3,"params":{"md":"LP2 (132 kbps)"}})json", {});
+  });
+  return check(mode.ack.find(R"("ok":true)") != std::string::npos,
+               "an external plug-in must not force an engine replacement on a mode edit");
 }
 
 static bool testLiveLatencyChanges(const std::filesystem::path &directory) {
@@ -1161,7 +1209,7 @@ int main() {
   const auto dcOffset = writeDcOffsetPreset(directory);
   const auto delay = writeDelayPreset(directory);
   const auto tubeSimulator = writeTubeSimulatorPreset(directory);
-  const auto passed = testLiveLatencyChanges(directory) && testRouteEdits(directory) &&
+  const auto passed = testMixedRemoteEdits(directory) && testLiveLatencyChanges(directory) && testRouteEdits(directory) &&
                       testEditPreservesReverbTail(directory) && testMatrixResetRoutes(directory) && testMatrixIdleResume(directory) &&
                       testMeasurementIdlePolicy(directory) && testBassManagementIdlePolicy(directory) && testAttackBassIdlePolicy(directory) && testTvIdlePolicy(directory) && testReplacementChangesPcm(positive, negative) &&
                       testBypassDoesNotReportDspWork() &&

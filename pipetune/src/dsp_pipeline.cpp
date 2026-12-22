@@ -197,9 +197,11 @@ DspPipelineEdit::DspPipelineEdit(const DspPipelineSlot &slot) {
   const auto &source = *slot.current_->implementation_;
   if (slot.stagedPrevious_ || !source.engine || !source.presetRecipe) return;
   // An omitted processor may become usable when a missing measurement
-  // appears. Only the full loader can create the missing instance.
+  // appears. Only the full loader can create the missing instance. Hosted
+  // plug-ins stay local and never acquire a native instance on reload.
   for (const auto &entry : source.presetEntries)
-    if (entry.state == PresetEntryState::ignored && !entry.diagnostics.empty()) return;
+    if (entry.state == PresetEntryState::ignored && !entry.diagnostics.empty() &&
+        !isHostedPlugin(entry.name)) return;
   data_ = std::make_unique<Data>();
   data_->sequence = slot.activationSequence_.load();
   data_->original = source.presetRecipe;
@@ -686,6 +688,10 @@ static yyjson_val *findPipelineRoot(yyjson_val *root) {
   return yyjson_is_arr(plugins) ? plugins : nullptr;
 }
 
+bool isHostedPlugin(std::string_view name) {
+  return name == "VST 3" || name == "Audio Unit";
+}
+
 bool acceptsRemoteEffect(std::string_view name) {
   if (name == "Section") return true;
   const auto *def = findDspByDisplayName(name);
@@ -697,7 +703,7 @@ bool acceptsRemoteEffect(std::string_view name) {
       name == "Distortion Correction" || def->typeName == "SFZNotePlayerPlugin";
 }
 
-std::string shortPipeline(std::string_view recipe) {
+static std::string shortPipeline(std::string_view recipe, bool remote = false) {
   const auto source = JsonDocument(yyjson_read(recipe.data(), recipe.size(), 0));
   auto *nodes = findPipelineRoot(yyjson_doc_get_root(source.get()));
   if (!nodes) throw std::invalid_argument("preset has no pipeline");
@@ -708,6 +714,7 @@ std::string shortPipeline(std::string_view recipe) {
     auto node = PresetNode{};
     auto error = std::string{};
     if (!normalizeNode(yyjson_arr_get(nodes, index), index, node, error)) throw std::invalid_argument(error);
+    if (remote && isHostedPlugin(node.name)) continue;
     auto *item = node.parameters ? yyjson_val_mut_copy(doc.get(), node.parameters) : yyjson_mut_obj(doc.get());
     const auto put = [&](const char *key, yyjson_mut_val *value) {
       yyjson_mut_obj_put(item, yyjson_mut_str(doc.get(), key), value);
@@ -722,6 +729,40 @@ std::string shortPipeline(std::string_view recipe) {
   const auto encoded = std::unique_ptr<char, decltype(&std::free)>(
       yyjson_mut_val_write(array, 0, nullptr), std::free);
   if (!encoded) throw std::runtime_error("cannot encode remote pipeline");
+  return encoded.get();
+}
+
+std::string remotePipeline(std::string_view recipe) {
+  return shortPipeline(recipe, true);
+}
+
+std::string restoreHostedPlugins(std::string_view recipe, std::string edited) {
+  const auto original = JsonDocument(yyjson_read(recipe.data(), recipe.size(), 0));
+  auto *nodes = findPipelineRoot(yyjson_doc_get_root(original.get()));
+  if (!nodes) throw std::invalid_argument("preset has no pipeline");
+  auto result = std::unique_ptr<yyjson_mut_doc, decltype(&yyjson_mut_doc_free)>(nullptr, yyjson_mut_doc_free);
+  for (auto index = std::size_t{}; index < yyjson_arr_size(nodes); ++index) {
+    auto *stage = yyjson_arr_get(nodes, index);
+    auto node = PresetNode{};
+    auto error = std::string{};
+    if (!normalizeNode(stage, index, node, error)) throw std::invalid_argument(error);
+    if (!isHostedPlugin(node.name)) continue;
+    if (!result) {
+      const auto input = JsonDocument(yyjson_read(edited.data(), edited.size(), 0));
+      result.reset(yyjson_doc_mut_copy(input.get(), nullptr));
+      if (!result) throw std::runtime_error("cannot copy edited pipeline");
+    }
+    // The editor may have shortened the chain. Keep trailing local stages
+    // in their original order, including state bodies unknown to PipeTune.
+    auto *array = yyjson_mut_doc_get_root(result.get());
+    if (!yyjson_mut_arr_insert(array, yyjson_val_mut_copy(result.get(), stage),
+                               std::min(index, yyjson_mut_arr_size(array))))
+      throw std::runtime_error("cannot retain hosted plug-in state");
+  }
+  if (!result) return edited;
+  const auto encoded = std::unique_ptr<char, decltype(&std::free)>(
+      yyjson_mut_write(result.get(), 0, nullptr), std::free);
+  if (!encoded) throw std::runtime_error("cannot encode edited pipeline");
   return encoded.get();
 }
 
@@ -1005,6 +1046,12 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
       insideSection = true;
       sectionEnabled = node.enabled;
       entry.state = node.enabled ? PresetEntryState::enabled : PresetEntryState::off;
+      continue;
+    }
+    if (isHostedPlugin(node.name)) {
+      if (!node.enabled || (insideSection && !sectionEnabled)) entry.state = PresetEntryState::off;
+      else warnings.push_back({.nodeIndex = index, .pluginName = std::string(node.name),
+                                .reason = "external plug-ins are not supported"});
       continue;
     }
     const auto *definition = findDspByDisplayName(node.name);

@@ -8,6 +8,7 @@
 #include "active_preset_file_monitor.h"
 #include "audio_bridge.h"
 #include "dsp_backend_runtime.h"
+#include "dsp_catalog.h"
 #include "dsp_idle_runtime_state.h"
 #include "dsp_pipeline_slot.h"
 #include "dsp_pipeline_edit.h"
@@ -3119,7 +3120,8 @@ static cardio::promise<PresetActivationResult> activatePreset(
 
   if (recipe) {
     for (const auto &warning : loaded.warnings)
-      if (warning.state == PresetEntryState::ignored && warning.pluginName != "Just Intonation")
+      if (warning.state == PresetEntryState::ignored && warning.pluginName != "Just Intonation" &&
+          !isHostedPlugin(warning.pluginName))
         co_return PresetActivationResult{{}, warning.pluginName + ": " + warning.reason, false};
   }
   auto warnings = std::vector<ControlWarning>{};

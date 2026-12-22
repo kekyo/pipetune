@@ -72,8 +72,17 @@ struct PackedParameters {
  * @return True if a remote preset can contain this effect, including visualization-only stages.
  */
 bool acceptsRemoteEffect(std::string_view name);
-/** Serializes the loader's accepted long or short recipe in editor format. */
-std::string shortPipeline(std::string_view recipe);
+/** @return True for an EffeTune plug-in hosted outside its native DSP engine. */
+bool isHostedPlugin(std::string_view name);
+/** Returns editable stages in short format, omitting local host state and its stage indices. */
+std::string remotePipeline(std::string_view recipe);
+/**
+ * Restores local hosted plug-ins at their original positions after a remote edit.
+ * @param recipe Complete local preset before the edit.
+ * @param edited Validated short-form pipeline from the remote editor.
+ * @return A playback recipe retaining the original plug-in state.
+ */
+std::string restoreHostedPlugins(std::string_view recipe, std::string edited);
 std::span<const DspDefinition> generatedDspCatalog();
 const DspDefinition *findDspByDisplayName(std::string_view displayName);
 const DspDefinition *findDspByTypeName(std::string_view typeName);
