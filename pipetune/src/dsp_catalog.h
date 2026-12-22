@@ -72,8 +72,12 @@ struct PackedParameters {
  * @return True if a remote preset can contain this effect, including visualization-only stages.
  */
 bool acceptsRemoteEffect(std::string_view name);
-/** @return True for an EffeTune plug-in hosted outside its native DSP engine. */
-bool isHostedPlugin(std::string_view name);
+/**
+ * Identifies stages that can stay bypassed during an edit to another stage.
+ * @param name Display name from the local preset.
+ * @return True when no missing external data needs to be checked again.
+ */
+bool canRetainBypassedEffect(std::string_view name);
 /** Returns editable stages in short format, omitting local host state and its stage indices. */
 std::string remotePipeline(std::string_view recipe);
 /**

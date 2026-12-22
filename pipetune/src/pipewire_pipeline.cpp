@@ -3120,8 +3120,7 @@ static cardio::promise<PresetActivationResult> activatePreset(
 
   if (recipe) {
     for (const auto &warning : loaded.warnings)
-      if (warning.state == PresetEntryState::ignored && warning.pluginName != "Just Intonation" &&
-          !isHostedPlugin(warning.pluginName))
+      if (warning.state == PresetEntryState::ignored && !canRetainBypassedEffect(warning.pluginName))
         co_return PresetActivationResult{{}, warning.pluginName + ": " + warning.reason, false};
   }
   auto warnings = std::vector<ControlWarning>{};

@@ -540,7 +540,8 @@ static bool testLiveLatencyChanges(const std::filesystem::path &directory) {
   const auto recipe = [](std::string_view mode) {
     const auto effect = mode == "on" || mode == "off" ?
         std::string(R"({"nm":"Just Intonation","en":)") + (mode == "on" ? "true}" : "false}") :
-        std::string(R"({"nm":"MD Simulator","mx":0,"md":")") + std::string(mode) + R"("})";
+        std::string(R"({"nm":"MD Simulator","mx":0,"md":")") + std::string(mode) +
+            R"("},{"nm":"Just Intonation","ch":"All"})";
     return "[" + effect + R"(,{"nm":"Delay","ch":"34","ds":20,"mx":100,"fb":0,"dp":0,"hd":20000,"ld":20}])";
   };
   const auto load = [&](const std::string &json) {
@@ -550,9 +551,11 @@ static bool testLiveLatencyChanges(const std::filesystem::path &directory) {
   using Mode = std::pair<std::string_view, unsigned>;
   for (const auto &modes : {std::vector<Mode>{{"SP (292 kbps)", 3026}, {"LP2 (132 kbps)", 3154},
                                 {"LP4 (66 kbps)", 3154}, {"SP (292 kbps)", 3026}},
-                            std::vector<Mode>{{"on", 5963}, {"off", 0}, {"on", 5963}}}) {
+                            std::vector<Mode>{{"off", 0}, {"on", 5963}, {"off", 0}, {"on", 5963}}}) {
     auto initial = load(recipe(modes.front().first));
-    if (!check(initial && initial->latencyFrames() == modes.front().second, "initial DSP latency")) return false;
+    if (!check(initial && initial->latencyFrames() == modes.front().second &&
+                   initial->activePluginCount() == (modes.front().first == "off" ? 1u : 2u),
+               "initial DSP latency and enabled count")) return false;
     auto slot = pipetune::DspPipelineSlot(std::move(initial));
     auto at = 0u;
     for (auto step = 1u; step < modes.size(); ++step) {
@@ -565,7 +568,8 @@ static bool testLiveLatencyChanges(const std::filesystem::path &directory) {
           auto edit = pipetune::DspPipelineEdit(slot);
           if (!pipetune::runPreparation<bool>([&] { return edit.prepare(next, {}, {}); }) ||
               !edit.commit(slot, {}, {})) slot.replace(load(*next));
-          if (!check(slot.activeLatencyFrames() == latency, "a live mode change must publish its latency")) return false;
+          if (!check(slot.activeLatencyFrames() == latency && slot.activePluginCount() == fresh->activePluginCount(),
+                     "a live mode change must publish its latency and enabled count")) return false;
         }
         // The third channel has an impulse in flight at the edit. Its 20 ms
         // delay places it beyond the transition fade even with no compensation.

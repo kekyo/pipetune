@@ -198,10 +198,10 @@ DspPipelineEdit::DspPipelineEdit(const DspPipelineSlot &slot) {
   if (slot.stagedPrevious_ || !source.engine || !source.presetRecipe) return;
   // An omitted processor may become usable when a missing measurement
   // appears. Only the full loader can create the missing instance. Hosted
-  // plug-ins stay local and never acquire a native instance on reload.
+  // plug-ins and rate/channel restrictions do not depend on external data.
   for (const auto &entry : source.presetEntries)
     if (entry.state == PresetEntryState::ignored && !entry.diagnostics.empty() &&
-        !isHostedPlugin(entry.name)) return;
+        !canRetainBypassedEffect(entry.name)) return;
   data_ = std::make_unique<Data>();
   data_->sequence = slot.activationSequence_.load();
   data_->original = source.presetRecipe;
@@ -688,8 +688,12 @@ static yyjson_val *findPipelineRoot(yyjson_val *root) {
   return yyjson_is_arr(plugins) ? plugins : nullptr;
 }
 
-bool isHostedPlugin(std::string_view name) {
+static bool isHostedPlugin(std::string_view name) {
   return name == "VST 3" || name == "Audio Unit";
+}
+
+bool canRetainBypassedEffect(std::string_view name) {
+  return name == "Just Intonation" || isHostedPlugin(name);
 }
 
 bool acceptsRemoteEffect(std::string_view name) {
@@ -1024,6 +1028,7 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
 
   auto warnings = std::vector<PipelineWarning>();
   auto activeNodes = std::vector<ActiveNode>();
+  auto disabledTuners = std::vector<std::size_t>();
   auto cachedAssetCount = std::size_t{0};
   auto preparedAssets = std::vector<std::shared_ptr<const SharedPreparedAsset>>{};
   auto sourceSnapshots = std::vector<AssetFileSnapshot>{};
@@ -1067,6 +1072,17 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
     }
     if (!node.enabled || (insideSection && !sectionEnabled)) {
       entry.state = PresetEntryState::off;
+      if (!edit && sectionEnabled && definition->typeName == "JustIntonationPlugin") {
+        auto route = ActiveNode{};
+        route.enabled = false;
+        if (parseBus(node.inputBus, route.inputBus) && parseBus(node.outputBus, route.outputBus) &&
+            parseChannel(node.channel, route.channelSpec) &&
+            !justIntonationBypassReason(options.sampleRate, route.channelSpec, options.maxChannels)) {
+          if (options.maxChannels == 1u) route.channelSpec = 0;
+          implementation->records[index].route = route;
+          disabledTuners.push_back(index);
+        }
+      }
       continue;
     }
     if (const auto *reason = unsupportedHostPluginReason(definition->typeName)) {
@@ -1406,6 +1422,16 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
   }
 
   if (!edit) {
+    // A first enable must not replace unrelated delay lines. Allocate only
+    // after the active kernels have their slots and before audio starts.
+    // Off stages are absent from the initial descriptor and latency count.
+    for (const auto index : disabledTuners) {
+      co_await preparationCheckpoint(cancellation);
+      auto &record = implementation->records[index];
+      record.route.instance = api.instanceCreate(implementation->engine, "JustIntonationPlugin");
+      if (!record.route.instance) break;
+      record.parameterIndex = index;
+    }
     const auto descriptor = buildDescriptor(activeNodes);
     const auto descriptorStatus = api.pipelineConfigure(
         implementation->engine, descriptor.data(), static_cast<std::uint32_t>(descriptor.size()));
