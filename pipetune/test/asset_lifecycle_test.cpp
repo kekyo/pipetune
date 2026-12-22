@@ -6,6 +6,7 @@
 #include <pipetune/control_protocol.h>
 #include <pipetune/dsp_pipeline.h>
 #include "preparation_generation.h"
+#include "dsp_pipeline_edit.h"
 #include "asset_file.h"
 #include "ir_asset_loader.h"
 #include "sfz_asset_loader.h"
@@ -117,6 +118,69 @@ static std::filesystem::path writeSharedIrPreset(const std::filesystem::path &di
   const auto node = "{\"name\":\"IR Reverb\",\"parameters\":{\"ir\":\"" + id + "\"}}";
   std::ofstream(preset) << "{\"pipeline\":[" << node << ',' << node << "]}";
   return preset;
+}
+
+static bool testIrEditPreservesTail(const std::filesystem::path &directory) {
+  const auto path = writeSharedIrPreset(directory);
+  const auto id = std::filesystem::directory_iterator(directory / "ir-library");
+  auto response = std::string{};
+  for (const auto &file : id)
+    if (file.path().extension() == ".wav") response = file.path().stem().string();
+  const auto chain = [](const std::string &ir) {
+    return R"([{"nm":"FDN Reverb","ch":"R","rt":2,"dm":0,"wm":100,"md":0},{"nm":"IR Reverb","ch":"L","cr":"full","lt":0,"de":false,"dw":0,"ir":")" + ir + R"("}])";
+  };
+  std::ofstream(path) << chain("");
+  const auto context = pipetune::PipelineLoadContext{directory / "measurements", directory};
+  const auto options = pipetune::PipelineBuildOptions{48000, 2, 128};
+  auto initial = pipetune::loadDspPipeline(path, options, context);
+  auto reference = pipetune::loadDspPipeline(path, options, context);
+  if (!check(initial.pipeline && reference.pipeline, initial.error.c_str())) return false;
+  auto slot = pipetune::DspPipelineSlot(std::move(initial.pipeline));
+  auto tail = 0.0;
+  auto peak = 0.f;
+  for (auto block = 0u; block < 220u; ++block) {
+    if (block == 60) {
+      std::ofstream(path) << chain(response);
+      auto edit = pipetune::DspPipelineEdit(slot);
+      if (!check(pipetune::runPreparation<bool>([&] { return edit.prepare({}, path, {}); }), "prepare new IR") ||
+          !check(edit.commit(slot, {}, {}), "activate new IR in place")) return false;
+    }
+    auto pcm = std::array<float, 256>{};
+    if (block == 0) pcm[128] = 1;
+    if (block == 180) pcm[0] = 1;
+    auto expected = pcm;
+    if (!check(reference.pipeline->process(expected, 2, 128, block / 375.0) == pipetune::ProcessStatus::ok &&
+               slot.process(pcm, 2, 128, block / 375.0) == pipetune::ProcessStatus::ok, "render IR edit")) return false;
+    if (block >= 60) {
+      for (auto i = 128u; i < pcm.size(); ++i) {
+        if (!check(pcm[i] == expected[i], "loading IR on L must preserve the reverb tail on R")) return false;
+        tail += pcm[i] * pcm[i];
+      }
+    }
+    if (block >= 180) for (auto i = 0u; i < 128; ++i) peak = std::max(peak, std::abs(pcm[i]));
+  }
+  if (!check(tail > 1e-6 && peak > 0.01f, "the original tail and new wet response must both be audible")) return false;
+  const auto active = slot.recipe();
+  const auto source = directory / "ir-library" / (response + ".wav");
+  std::ofstream(source) << "broken";
+  auto invalid = pipetune::DspPipelineEdit(slot);
+  if (!check(!pipetune::runPreparation<bool>([&] { return invalid.prepare({}, path, {}); }) &&
+             slot.recipe() == active, "a corrupt dependency must leave the active IR unchanged")) return false;
+  auto impulse = std::array<float, 256>{};
+  impulse[0] = 1;
+  if (!check(slot.process(impulse, 2, 128, 1) == pipetune::ProcessStatus::ok &&
+             std::abs(impulse[0]) > 0.01f, "the resident response must remain audible after rejection")) return false;
+  writeSharedIrPreset(directory);
+  std::ofstream(path) << chain(response);
+  std::ofstream(directory / "ir-library" / "index.json", std::ios::app) << " ";
+  auto repaired = pipetune::DspPipelineEdit(slot);
+  if (!check(pipetune::runPreparation<bool>([&] { return repaired.prepare({}, path, {}); }) &&
+             repaired.commit(slot, {}, {}), "reload the repaired dependency with unchanged recipe")) return false;
+  auto clear = pipetune::DspPipelineEdit(slot);
+  const auto remote = std::make_shared<const std::string>(chain(""));
+  return check(pipetune::runPreparation<bool>([&] { return clear.prepare(remote, {}, {}); }) &&
+      clear.commit(slot, {}, {}) && slot.recipe() == remote && slot.dependencyFiles().empty() &&
+      !slot.presetEntries()[1].diagnostics.empty(), "clearing the IR must drop its watches and report unassignment");
 }
 
 static bool testSharedPreparation(const std::filesystem::path &directory) {
@@ -563,7 +627,7 @@ int main(int argc, char **argv) {
   const auto diagnostics = testPreparationDiagnostics(directory);
   const auto dependencies = testFailedDependencies(directory);
   const auto publication = testPublishedDiagnostics();
-  const auto sharing = testSharedPreparation(directory);
+  const auto sharing = testSharedPreparation(directory) && testIrEditPreservesTail(directory / "edit");
   const auto sfzSharing = testSharedSfzPreparation(directory);
   const auto reservations = testCombinedReservations();
   auto asynchronous = true;

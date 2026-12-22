@@ -6,6 +6,7 @@
 #include "pipetune/dsp_pipeline.h"
 
 #include "dsp_backend_loader.h"
+#include "dsp_pipeline_edit.h"
 #include "bass_management_config.h"
 #include "dsp_catalog.h"
 #include "generated_fir_asset.h"
@@ -100,6 +101,25 @@ struct LiveParameters {
   std::uint64_t revision;
 };
 
+struct ActiveNode {
+  et_instance instance;
+  std::uint8_t inputBus;
+  std::uint8_t outputBus;
+  std::int8_t channelSpec;
+};
+
+// These records are control-side only. Keep each reservation and cache pin
+// with the instance whose native storage it protects, even after reordering.
+struct InstanceRecord {
+  ActiveNode route{};
+  std::vector<float> parameters;
+  pipetune_effetune_asset_info_v1 info{};
+  std::vector<AssetFileSnapshot> snapshots;
+  std::vector<std::filesystem::path> files;
+  std::shared_ptr<const AssetCachePin> pin;
+  AssetMemoryReservation memory;
+};
+
 struct DspPipeline::Impl {
   std::vector<et_instance> editableInstances;
   std::vector<std::uint64_t> appliedEdits;
@@ -123,8 +143,8 @@ struct DspPipeline::Impl {
   std::shared_ptr<const std::string> presetRecipe;
   PipelineLoadContext loadContext;
   std::vector<std::filesystem::path> dependencyFiles;
-  std::vector<std::shared_ptr<const AssetCachePin>> assetCachePins;
-  std::vector<AssetMemoryReservation> nativeAssetMemory;
+  bool inferChannels = false;
+  std::vector<InstanceRecord> records;
   std::vector<SfzEventInstance> sfzEventInstances;
 
   ~Impl() {
@@ -133,6 +153,34 @@ struct DspPipeline::Impl {
     }
   }
 };
+
+struct DspPipelineEdit::Data {
+  std::uint64_t sequence;
+  std::shared_ptr<const std::string> original;
+  std::shared_ptr<const DspBackend> backend;
+  PipelineBuildOptions options;
+  PipelineLoadContext context;
+  std::vector<std::vector<AssetFileSnapshot>> snapshots;
+  std::size_t index = SIZE_MAX;
+  std::unique_ptr<DspPipeline::Impl> candidate;
+  AssetMemoryReservation working;
+  PreparedDspAsset owned;
+  std::shared_ptr<const SharedPreparedAsset> shared;
+};
+
+DspPipelineEdit::DspPipelineEdit(const DspPipelineSlot &slot) {
+  const auto &source = *slot.current_->implementation_;
+  if (slot.stagedPrevious_ || !source.engine || !source.presetRecipe) return;
+  data_ = std::make_unique<Data>();
+  data_->sequence = slot.activationSequence_.load();
+  data_->original = source.presetRecipe;
+  data_->backend = source.backend;
+  data_->context = source.loadContext;
+  data_->options = {source.sampleRate, source.maxChannels, source.maxFrames, source.inferChannels};
+  for (const auto &record : source.records) data_->snapshots.push_back(record.snapshots);
+}
+
+DspPipelineEdit::~DspPipelineEdit() = default;
 
 PipelineLoadContext defaultPipelineLoadContext(std::uint32_t sfzMaxSizeMiB) {
   if (!sfzMaxSizeMiBIsValid(sfzMaxSizeMiB)) throw std::invalid_argument("SFZ budget is invalid");
@@ -163,13 +211,6 @@ struct PresetNode {
   yyjson_val *inputBus;
   yyjson_val *outputBus;
   yyjson_val *channel;
-};
-
-struct ActiveNode {
-  et_instance instance;
-  std::uint8_t inputBus;
-  std::uint8_t outputBus;
-  std::int8_t channelSpec;
 };
 
 struct JsonDocumentDeleter {
@@ -815,6 +856,17 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
     PipelineBuildOptions options,
     std::shared_ptr<const DspBackend> backend,
     PipelineLoadContext context, cardio::cancellation cancellation) {
+  return DspPipelineEdit::build(std::move(presetRecipe), options, std::move(backend),
+      std::move(context), cancellation, nullptr);
+}
+
+// Full builds and edits must run exactly the same asset validation, conversion,
+// cache admission and source verification. An edit skips all other instances
+// and never creates an engine.
+cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
+    std::shared_ptr<const std::string> presetRecipe, PipelineBuildOptions options,
+    std::shared_ptr<const DspBackend> backend, PipelineLoadContext context,
+    cardio::cancellation cancellation, Data *edit) {
   co_await preparationCheckpoint(cancellation);
   const auto validation = validateBuildOptions(options);
   if (!validation.empty()) {
@@ -850,27 +902,30 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
   implementation->outputChannelCount = layout.outputChannels;
   implementation->maxFrames = options.maxFrames;
   implementation->loadContext = context;
+  implementation->inferChannels = options.inferChannelsFromPreset;
   auto measurementStore = MeasurementStore{context.measurementDirectory, {}};
   implementation->presetRecipe = std::move(presetRecipe);
   implementation->backend = std::move(backend);
   const auto &backendApi = dspBackendApi(*implementation->backend);
   const auto &api = *backendApi.live;
-  implementation->engine = api.engineCreate();
-  if (implementation->engine == nullptr) {
-    co_return fail("cannot create EffeTune DSP engine");
-  }
-  const auto prepareStatus =
-      api.enginePrepare(implementation->engine, options.sampleRate,
-                        options.maxChannels, options.maxFrames, 0);
-  if (prepareStatus != ET_OK) {
-    co_return fail("cannot prepare EffeTune DSP engine (status " +
-                     std::to_string(prepareStatus) + ", rate " +
-                     std::to_string(options.sampleRate) + ", channels " +
-                     std::to_string(options.maxChannels) + ", frames " +
-                     std::to_string(options.maxFrames) + ", required " +
-                     std::to_string(backendApi.engineMemoryRequired(
-                         options.sampleRate, options.maxChannels, options.maxFrames, 0)) +
-                     ")");
+  if (!edit) {
+    implementation->engine = api.engineCreate();
+    if (implementation->engine == nullptr) {
+      co_return fail("cannot create EffeTune DSP engine");
+    }
+    const auto prepareStatus =
+        api.enginePrepare(implementation->engine, options.sampleRate,
+                          options.maxChannels, options.maxFrames, 0);
+    if (prepareStatus != ET_OK) {
+      co_return fail("cannot prepare EffeTune DSP engine (status " +
+                       std::to_string(prepareStatus) + ", rate " +
+                       std::to_string(options.sampleRate) + ", channels " +
+                       std::to_string(options.maxChannels) + ", frames " +
+                       std::to_string(options.maxFrames) + ", required " +
+                       std::to_string(backendApi.engineMemoryRequired(
+                           options.sampleRate, options.maxChannels, options.maxFrames, 0)) +
+                       ")");
+    }
   }
 
   auto warnings = std::vector<PipelineWarning>();
@@ -881,6 +936,7 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
   auto insideSection = false;
   auto sectionEnabled = true;
   const auto nodeCount = yyjson_arr_size(pipelineValue);
+  implementation->records.resize(nodeCount);
   implementation->editableInstances.resize(nodeCount);
   implementation->appliedEdits.resize(nodeCount);
   for (auto index = std::size_t{0}; index < nodeCount; ++index) {
@@ -919,6 +975,14 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
           .reason = reason});
       continue;
     }
+    if (edit && edit->index != index) continue;
+    auto &record = implementation->records[index];
+    const auto snapshotStart = sourceSnapshots.size();
+    const auto addFile = [&](const std::filesystem::path &file) {
+      record.files.push_back(file);
+      auto &all = implementation->dependencyFiles;
+      if (std::ranges::find(all, file) == all.end()) all.push_back(file);
+    };
     const auto crosstalk = node.name == "Crosstalk Cancellation";
     auto measured = CrosstalkMeasurements{};
     if (crosstalk) {
@@ -929,16 +993,15 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
         if (yyjson_is_str(value)) ids[slot].assign(yyjson_get_str(value), yyjson_get_len(value));
       }
       measured = std::move(co_await loadCrosstalkMeasurementsAsync(measurementStore, ids, cancellation));
-      for (const auto &file : measured.files) {
-        if (std::ranges::find(implementation->dependencyFiles, file) == implementation->dependencyFiles.end()) implementation->dependencyFiles.push_back(file);
-      }
+      for (const auto &file : measured.files) addFile(file);
       if (!measured.error.empty()) {
         if (measured.exceedsByteBudget)
           co_return fail(nodeError(index, measured.error), std::move(warnings));
         warnings.push_back({.nodeIndex = index, .pluginName = std::string(node.name), .reason = measured.error});
         continue;
       }
-      for (const auto &[id, snapshot] : measurementStore.snapshots) sourceSnapshots.push_back(snapshot);
+      for (const auto &[id, snapshot] : measurementStore.snapshots)
+        if (std::ranges::find(measured.files, snapshot.path) != measured.files.end()) sourceSnapshots.push_back(snapshot);
     }
     const auto bassManagement = node.name == "Bass Management";
     const auto irReverb = node.name == "IR Reverb";
@@ -1011,17 +1074,14 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
           co_return fail(nodeError(index, "Distortion Correction channel parameters are unavailable"), std::move(warnings));
         auto loaded = std::move(co_await loadSpeakerCorrectionAsync(context.measurementDirectory,
             node.parameters, options.maxChannels, generatedMemory, context.assetMemoryBytes, cancellation));
-        if (!loaded.file.empty() && std::ranges::find(implementation->dependencyFiles, loaded.file) == implementation->dependencyFiles.end())
-          implementation->dependencyFiles.push_back(std::move(loaded.file));
+        if (!loaded.file.empty()) addFile(loaded.file);
         if (loaded.snapshot) sourceSnapshots.push_back(std::move(*loaded.snapshot));
         if (loaded.checkedVolume) replacePackedParameter(packed, "dv", *loaded.checkedVolume);
         ownedAsset = std::move(loaded.asset);
       } else if (irReverb || sfzPlayer || roomEq) {
         const auto collect = [&](auto &loaded) {
           if (loaded.cacheHit) ++cachedAssetCount;
-          for (const auto &file : loaded.files)
-            if (std::ranges::find(implementation->dependencyFiles, file) == implementation->dependencyFiles.end())
-              implementation->dependencyFiles.push_back(file);
+          for (const auto &file : loaded.files) addFile(file);
           for (auto &snapshot : loaded.snapshots) sourceSnapshots.push_back(std::move(snapshot));
           sharedAsset = std::move(loaded.prepared);
           return loaded.error;
@@ -1045,7 +1105,7 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
         }
         if (!error.empty()) co_return fail(nodeError(index, error), std::move(warnings));
         preparedAssets.push_back(sharedAsset);
-        if (sharedAsset->cachePin) implementation->assetCachePins.push_back(sharedAsset->cachePin);
+        record.pin = sharedAsset->cachePin;
         for (const auto &diagnostic : sharedAsset->diagnostics)
           warnings.push_back({index, std::string(node.name), diagnostic, PresetEntryState::enabled});
       } else if (bassManagement) {
@@ -1097,7 +1157,7 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
       sfzFixedBytes = 64ull * 1024 * 1024 + 32ull * options.maxFrames +
           8ull * static_cast<std::uint64_t>(std::ceil(options.sampleRate)) * (options.maxChannels + 2u);
       try {
-        implementation->nativeAssetMemory.emplace_back(sfzFixedBytes, context.assetMemoryBytes);
+        record.memory.resize(sfzFixedBytes, context.assetMemoryBytes);
       } catch (const std::exception &error) {
         co_return fail(nodeError(index, error.what()), std::move(warnings));
       }
@@ -1131,11 +1191,37 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
       try {
         // Retain both the native bank and fixed instance reservation for the
         // entire engine lifetime, including overlap with a replacement engine.
-        implementation->nativeAssetMemory.back().resize(
+        record.memory.resize(
             sfzFixedBytes + requiredBytes + 1024 * 1024, context.assetMemoryBytes);
       } catch (const std::exception &error) {
         co_return fail(nodeError(index, error.what()), std::move(warnings));
       }
+    }
+
+    if (generatedAssetDsp && !generatedAsset.payload.empty()) {
+      try {
+        // The footprint includes the native staging payload and convolution
+        // buffers. Keep the admission probe's 1 MiB margin through warmup.
+        if (!sfzPlayer)
+          record.memory.resize(
+              static_cast<std::uint64_t>(assetInfo.footprint_bytes) + 1024 * 1024,
+              context.assetMemoryBytes);
+      } catch (const std::exception &error) {
+        co_return fail(nodeError(index, error.what()), std::move(warnings));
+      }
+    }
+    record.snapshots.assign(sourceSnapshots.begin() + snapshotStart, sourceSnapshots.end());
+    record.route = {0, inputBus, outputBus, channelSpec};
+    if (generatedAssetDsp) {
+      record.parameters = packed.floats;
+      record.info = assetInfo;
+    }
+    if (edit) {
+      edit->shared = std::move(sharedAsset);
+      edit->working = std::move(generatedMemory);
+      edit->owned = std::move(ownedAsset);
+      entry.state = PresetEntryState::enabled;
+      continue;
     }
 
     const auto instance =
@@ -1163,16 +1249,6 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
       }
     }
     if (generatedAssetDsp && !generatedAsset.payload.empty()) {
-      try {
-        // The footprint includes the native staging payload and convolution
-        // buffers. Keep the admission probe's 1 MiB margin through warmup.
-        if (!sfzPlayer)
-          implementation->nativeAssetMemory.emplace_back(
-              static_cast<std::uint64_t>(assetInfo.footprint_bytes) + 1024 * 1024,
-              context.assetMemoryBytes);
-      } catch (const std::exception &error) {
-        co_return fail(nodeError(index, error.what()), std::move(warnings));
-      }
       const auto assetStatus = api.instanceAssetCopy(
           implementation->engine, instance, 0u, &assetInfo,
           generatedAsset.payload.data(), generatedAsset.payload.size(),
@@ -1219,22 +1295,22 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
       }
     }
     if (supportsLiveParameters(node.name)) implementation->editableInstances[index] = instance;
-    activeNodes.push_back({.instance = instance,
-                           .inputBus = inputBus,
-                           .outputBus = outputBus,
-                           .channelSpec = channelSpec});
+    record.route.instance = instance;
+    activeNodes.push_back(record.route);
     entry.state = PresetEntryState::enabled;
   }
 
-  const auto descriptor = buildDescriptor(activeNodes);
-  const auto descriptorStatus = api.pipelineConfigure(
-      implementation->engine, descriptor.data(), static_cast<std::uint32_t>(descriptor.size()));
-  if (descriptorStatus != ET_OK) {
-    co_return fail("EffeTune rejected the native pipeline descriptor", std::move(warnings));
+  if (!edit) {
+    const auto descriptor = buildDescriptor(activeNodes);
+    const auto descriptorStatus = api.pipelineConfigure(
+        implementation->engine, descriptor.data(), static_cast<std::uint32_t>(descriptor.size()));
+    if (descriptorStatus != ET_OK) {
+      co_return fail("EffeTune rejected the native pipeline descriptor", std::move(warnings));
+    }
+    implementation->latencyFrames =
+        api.pipelineLatency(implementation->engine);
+    implementation->activePluginCount = activeNodes.size();
   }
-  implementation->latencyFrames =
-      api.pipelineLatency(implementation->engine);
-  implementation->activePluginCount = activeNodes.size();
   for (const auto &warning : warnings)
     implementation->presetEntries[warning.nodeIndex].diagnostics.push_back(warning.reason);
 
@@ -1244,10 +1320,127 @@ cardio::promise<PipelineLoadResult> DspPipeline::buildFromRecipe(
     co_await verifyAssetSnapshots(sourceSnapshots, cancellation);
   } catch (const cardio::canceled_exception &) { throw; }
   catch (const std::exception &error) { co_return fail(error.what(), std::move(warnings)); }
+  if (edit) {
+    edit->candidate = std::move(implementation);
+    co_return PipelineLoadResult{};
+  }
   auto pipeline = std::unique_ptr<DspPipeline>(new DspPipeline(std::move(implementation)));
   auto files = std::vector<std::filesystem::path>(pipeline->dependencyFiles().begin(), pipeline->dependencyFiles().end());
   co_return PipelineLoadResult{.pipeline = std::move(pipeline), .warnings = std::move(warnings), .dependencyFiles = std::move(files),
           .cachedAssetCount = cachedAssetCount, .error = {}};
+}
+
+cardio::promise<bool> DspPipelineEdit::prepare(std::shared_ptr<const std::string> recipe,
+    std::filesystem::path path, cardio::cancellation cancellation) {
+  if (!data_) co_return false;
+  auto &edit = *data_;
+  const auto reload = !recipe;
+  try {
+    if (reload) {
+      if (path.extension() != ".effetune_preset") co_return false;
+      const auto bytes = std::move(co_await readAssetFile(path, kMaximumPresetBytes, cancellation));
+      recipe = std::make_shared<const std::string>(bytes.begin(), bytes.end());
+    }
+    const auto before = shortPipeline(*edit.original);
+    const auto after = shortPipeline(*recipe);
+    const auto original = JsonDocument(yyjson_read(before.data(), before.size(), 0));
+    const auto proposed = JsonDocument(yyjson_read(after.data(), after.size(), 0));
+    auto *oldList = yyjson_doc_get_root(original.get()), *newList = yyjson_doc_get_root(proposed.get());
+    if (yyjson_arr_size(oldList) != yyjson_arr_size(newList)) co_return false;
+    for (auto index = std::size_t{0}; index < edit.snapshots.size(); ++index) {
+      auto *oldNode = yyjson_arr_get(oldList, index), *newNode = yyjson_arr_get(newList, index);
+      auto changed = !yyjson_equals(oldNode, newNode);
+      if (!changed && reload && !edit.snapshots[index].empty()) {
+        try {
+          const auto reservation = AssetMemoryReservation(128 * 1024, edit.context.assetMemoryBytes);
+          co_await verifyAssetSnapshots(edit.snapshots[index], cancellation);
+        } catch (const cardio::canceled_exception &) { throw; }
+        catch (const std::exception &) { changed = true; }
+      }
+      if (!changed) continue;
+      if (edit.index != SIZE_MAX || !yyjson_equals_str(yyjson_obj_get(newNode, "nm"), "IR Reverb"))
+        co_return false;
+      for (const auto *key : {"nm", "en", "ib", "ob", "ch"}) {
+        auto *left = yyjson_obj_get(oldNode, key), *right = yyjson_obj_get(newNode, key);
+        if (left != right && (!left || !right || !yyjson_equals(left, right))) co_return false;
+      }
+      edit.index = index;
+    }
+    if (edit.index == SIZE_MAX) co_return false;
+    const auto result = std::move(co_await build(recipe, edit.options, edit.backend, edit.context, cancellation, &edit));
+    if (!result.error.empty() || !edit.candidate ||
+        edit.candidate->presetEntries[edit.index].state != PresetEntryState::enabled) co_return false;
+    if (reload) {
+      const auto latest = std::move(co_await readAssetFile(path, kMaximumPresetBytes, cancellation));
+      if (latest.size() != recipe->size() ||
+          !std::equal(latest.begin(), latest.end(), reinterpret_cast<const std::uint8_t *>(recipe->data())))
+        co_return false;
+    }
+    co_return true;
+  } catch (const cardio::canceled_exception &) { throw; }
+  catch (const std::exception &) {
+    // The normal loader supplies detailed validation errors and recovery paths.
+    co_return false;
+  }
+}
+
+bool DspPipelineEdit::commit(DspPipelineSlot &slot, DspOwner owner, cardio::cancellation cancellation) {
+  if (!data_ || !data_->candidate || slot.stagedPrevious_ ||
+      slot.activationSequence_.load() != data_->sequence) return false;
+  auto &edit = *data_;
+  auto &live = *slot.current_->implementation_;
+  auto &next = *edit.candidate;
+  if (live.presetRecipe != edit.original || live.backend != edit.backend ||
+      next.maxChannels != live.maxChannels || next.outputChannelCount != live.outputChannelCount) return false;
+  auto &previous = live.records[edit.index];
+  auto &replacement = next.records[edit.index];
+  const auto instance = previous.route.instance;
+  if (!instance || previous.parameters != replacement.parameters ||
+      previous.info.head_block != replacement.info.head_block ||
+      std::max(1u, previous.info.rate_divider) != std::max(1u, replacement.info.rate_divider)) return false;
+  auto files = std::vector<std::filesystem::path>{};
+  for (auto i = std::size_t{0}; i < live.records.size(); ++i)
+    for (const auto &file : (i == edit.index ? replacement : live.records[i]).files)
+      if (std::ranges::find(files, file) == files.end()) files.push_back(file);
+
+  const auto &api = *dspBackendApi(*live.backend).live;
+  const auto change = std::unique_ptr<pipetune_asset_change, decltype(api.deleteAsset)>(api.newAsset(), api.deleteAsset);
+  auto status = et_status{ET_ERR_STATE};
+  if (!change || !owner.run([&] { status = api.captureAsset(live.engine, instance, change.get()); }) ||
+      status != ET_OK) return false;
+  const auto &asset = edit.shared ? edit.shared->asset : edit.owned;
+  const auto clear = asset.payload.empty();
+  if (api.prepareAsset(change.get(), clear ? nullptr : &replacement.info,
+          clear ? nullptr : asset.payload.data(), asset.payload.size(), asset.formatTag) != ET_OK) return false;
+
+  const auto channels = replacement.info.processing_channels;
+  auto scratch = std::vector<float>(channels * live.maxFrames);
+  auto state = std::uint32_t{};
+  cancellation.throw_if_cancellation_requested();
+  if (!owner.run([&] {
+        status = api.applyAsset(live.engine, change.get());
+        state = api.instanceAssetState(live.engine, instance, 0);
+      }) || status != ET_OK) return false;
+  // Some kernels finish work incrementally. Advance only the changed instance,
+  // at most one quantum per handoff, even when the graph is sleeping.
+  const auto budget = asset.warmupFrames ? static_cast<std::uint64_t>(asset.warmupFrames) + live.maxFrames :
+      static_cast<std::uint64_t>(std::max(4096u, asset.info.frames)) * asset.info.channels * 16u;
+  for (auto frames = std::uint64_t{}; state == ET_ASSET_STATE_PREPARING && frames < budget; frames += live.maxFrames) {
+    std::fill(scratch.begin(), scratch.end(), 0.0F);
+    if (!owner.run([&] {
+          if (api.instanceAssetState(live.engine, instance, 0) == ET_ASSET_STATE_PREPARING)
+            status = api.instanceProcess(live.engine, instance, scratch.data(), channels,
+                live.maxFrames, frames / static_cast<double>(live.sampleRate));
+          state = api.instanceAssetState(live.engine, instance, 0);
+        }) || status != ET_OK) return false;
+  }
+  if (state != (clear ? ET_ASSET_STATE_NONE : ET_ASSET_STATE_ACTIVE)) return false;
+  replacement.route.instance = instance;
+  std::swap(previous, replacement);
+  live.presetEntries[edit.index] = std::move(next.presetEntries[edit.index]);
+  live.dependencyFiles = std::move(files);
+  live.presetRecipe = next.presetRecipe;
+  return true;
 }
 
 PipelineLoadResult loadDspPipeline(const std::filesystem::path &presetPath,

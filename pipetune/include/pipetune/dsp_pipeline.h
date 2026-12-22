@@ -182,6 +182,7 @@ private:
   std::unique_ptr<Impl> implementation_;
 
   friend class DspPipelineSlot;
+  friend class DspPipelineEdit;
   friend cardio::promise<PipelineLoadResult> loadDspPipelineAsync(
       std::filesystem::path, PipelineBuildOptions, std::shared_ptr<const DspBackend>,
       PipelineLoadContext, cardio::cancellation);

@@ -10,6 +10,7 @@
 #include "dsp_backend_runtime.h"
 #include "dsp_idle_runtime_state.h"
 #include "dsp_pipeline_slot.h"
+#include "dsp_pipeline_edit.h"
 #include "filter_graph_properties.h"
 #include "input_telemetry.h"
 #include "output_peak_telemetry.h"
@@ -30,6 +31,7 @@
 #include "preparation_termination.h"
 
 #include <pipewire/pipewire.h>
+#include <pipewire/data-loop.h>
 #include <pipewire/impl-module.h>
 #include <spa/buffer/buffer.h>
 #include <spa/param/audio/raw-utils.h>
@@ -2975,6 +2977,27 @@ static std::shared_ptr<const DspBackend> activeDspBackend(PipeWireRuntime &runti
   return {};
 }
 
+// The input stream owns the DSP. A blocking invocation waits only on the
+// control thread and also completes with an idle or disconnected stream.
+// https://docs.pipewire.org/group__pw__data__loop.html
+static bool invokeDspOwner(void *context, DspOwner::Task operation, void *data) {
+  auto &runtime = *static_cast<PipeWireRuntime *>(context);
+  struct Call { DspOwner::Task operation; void *data; };
+  auto call = Call{operation, data};
+  const auto invoke = [](spa_loop *, bool, std::uint32_t, const void *, std::size_t, void *opaque) -> int {
+    auto &job = *static_cast<Call *>(opaque);
+    job.operation(job.data);
+    return 0;
+  };
+#if PW_CHECK_VERSION(1, 1, 0)
+  auto *loop = runtime.inputStream ? pw_stream_get_data_loop(runtime.inputStream) : nullptr;
+  return loop && pw_loop_invoke(loop, invoke, 0, nullptr, 0, true, &call) >= 0;
+#else
+  auto *loop = pw_context_get_data_loop(runtime.context);
+  return loop && pw_data_loop_invoke(loop, invoke, 0, nullptr, 0, true, &call) >= 0;
+#endif
+}
+
 static cardio::promise<PresetActivationResult> activatePreset(
     PipeWireRuntime &runtime, std::filesystem::path presetPath,
     bool automaticReload, cardio::cancellation cancellation,
@@ -3015,17 +3038,37 @@ static cardio::promise<PresetActivationResult> activatePreset(
        .maxChannels = runtime.options.channelCount,
        .maxFrames = runtime.options.maxFrames,
        .inferChannelsFromPreset = runtime.options.inferChannelsFromPreset};
+  auto edit = std::optional<DspPipelineEdit>{};
+  if ((recipe || automaticReload) && runtime.processingMode == ProcessingMode::preset)
+    edit.emplace(runtime.pipeline);
   pipelineLock.unlock();
-  auto context = defaultPipelineLoadContext(runtime.options.sfzMaxSizeMiB);
   const auto cancel = preparation.ticket.source.get_cancellation();
   auto loaded = PipelineLoadResult{};
-  if (recipe)
-    loaded = std::move(co_await DspPipeline::buildFromRecipe(recipe, build, std::move(backend), std::move(context), cancel));
-  else
-    loaded = std::move(co_await loadDspPipelineAsync(presetPath, build, std::move(backend), std::move(context), cancel));
-  pipelineLock.lock();
-  if (!runtime.preparationGeneration.current(preparation.ticket)) throw cardio::canceled_exception();
-  if (loaded.pipeline == nullptr) {
+  auto updated = false;
+  if (edit && co_await edit->prepare(recipe, presetPath, cancel)) {
+    pipelineLock.lock();
+    if (!runtime.preparationGeneration.current(preparation.ticket)) throw cardio::canceled_exception();
+    updated = edit->commit(runtime.pipeline, {&runtime, invokeDspOwner}, cancel);
+    if (updated) {
+      auto index = std::size_t{};
+      for (const auto &entry : runtime.pipeline.presetEntries()) {
+        for (const auto &message : entry.diagnostics)
+          loaded.warnings.push_back({index, entry.name, message, entry.state});
+        ++index;
+      }
+    } else pipelineLock.unlock();
+  }
+  edit.reset();
+  if (!updated) {
+    auto context = defaultPipelineLoadContext(runtime.options.sfzMaxSizeMiB);
+    if (recipe)
+      loaded = std::move(co_await DspPipeline::buildFromRecipe(recipe, build, std::move(backend), std::move(context), cancel));
+    else
+      loaded = std::move(co_await loadDspPipelineAsync(presetPath, build, std::move(backend), std::move(context), cancel));
+    pipelineLock.lock();
+    if (!runtime.preparationGeneration.current(preparation.ticket)) throw cardio::canceled_exception();
+  }
+  if (!updated && loaded.pipeline == nullptr) {
     if (automaticReload) {
       runtime.configurationError =
           "Automatic preset reload failed: " + loaded.error;
@@ -3055,7 +3098,7 @@ static cardio::promise<PresetActivationResult> activatePreset(
                         .pluginName = std::move(warning.pluginName),
                         .reason = std::move(warning.reason), .state = warning.state});
   }
-  if (runtime.options.inferChannelsFromPreset &&
+  if (!updated && runtime.options.inferChannelsFromPreset &&
       (loaded.pipeline->maxChannels() != runtime.audioBuffers->channels ||
        loaded.pipeline->outputChannelCount() != runtime.audioBuffers->outputChannels)) {
     // A preset-only change can alter the internal bridge width even when no
@@ -3077,11 +3120,11 @@ static cardio::promise<PresetActivationResult> activatePreset(
     }
     co_return result;
   }
-  runtime.pipeline.replace(std::move(loaded.pipeline));
+  if (!updated) runtime.pipeline.replace(std::move(loaded.pipeline));
   refreshPipeWireDspLatency(runtime);
   if (!automaticReload && !recipe) runtime.pipeline.setMasterBypass(false);
   runtime.processingMode = ProcessingMode::preset;
-  runtime.dspIdleState.replaceActivity(DspActivity::active);
+  if (!updated) runtime.dspIdleState.replaceActivity(DspActivity::active);
   runtime.activePreset = presetPath.string();
   runtime.configurationError.clear();
   runtime.configurationRevision.fetch_add(1, std::memory_order_release);
