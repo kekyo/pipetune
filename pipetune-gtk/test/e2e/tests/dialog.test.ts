@@ -2788,6 +2788,28 @@ describe('PipeTune GTK dialog', () => {
     await expectInsideWindow(await getWidget('applyButton'), window);
 
     await selectSettingsPage('output');
+    const overview = await getWidget('outputSummaryScroll');
+    await resize(1080, 740);
+    const initialHeight = (await overview.capture()).bounds.height;
+    await resize(1080, 880);
+    await toPass(async () => {
+      const expanded = await overview.capture();
+      expect(expanded.bounds.height - initialHeight).toBe(140);
+      expect(expanded.clipped).toBe(false);
+    });
+    await resize(900, 560);
+    const drawer = await getElement('logToggleButton', 'toggleButton');
+    await drawer.toggle();
+    const scroll = await getElement('outputScrollbar', 'scrollbar');
+    await toPass(async () => {
+      await scroll.setValue((await scroll.valueInfo()).maximum);
+      const viewport = await getWidget('outputScrolledWindow');
+      await expectInsideBounds(
+        await getWidget('outputConfigureButton'),
+        (await viewport.capture()).bounds
+      );
+    });
+    await drawer.toggle();
     await openMultipleOutputConfiguration();
     const outputDialog = await getElement(
       'outputConfigurationDialog',
