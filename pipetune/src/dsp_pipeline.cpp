@@ -469,7 +469,18 @@ static const char *unsupportedHostPluginReason(std::string_view typeName) {
   return nullptr;
 }
 
-static PresetChannelLayout inferPresetChannelLayout(yyjson_val *pipelineValue) {
+static const char *justIntonationBypassReason(float sampleRate, std::int8_t channelSpec,
+                                              std::uint32_t maxChannels) {
+  if (sampleRate != 48000 && sampleRate != 96000)
+    return "requires a DSP sample rate of 48 or 96 kHz";
+  // The default pair also selects the sole channel on a mono bus. Explicit
+  // single channels and All do not select a stereo pair, even on a stereo bus.
+  if (channelSpec != -1 && (channelSpec < 16 || channelSpecWidth(channelSpec) > maxChannels))
+    return "requires the default channel selection or an available stereo pair";
+  return nullptr;
+}
+
+static PresetChannelLayout inferPresetChannelLayout(yyjson_val *pipelineValue, float sampleRate) {
   auto nodes = std::vector<LayoutNode>{};
   auto layout = PresetChannelLayout{};
   auto needsStereoBands = false;
@@ -497,6 +508,8 @@ static PresetChannelLayout inferPresetChannelLayout(yyjson_val *pipelineValue) {
     auto channelSpec = std::int8_t{-1};
     if (!parseBus(node.inputBus, inputBus) || !parseBus(node.outputBus, outputBus) ||
         !parseChannel(node.channel, channelSpec)) continue;
+    if (definition->typeName == "JustIntonationPlugin" &&
+        justIntonationBypassReason(sampleRate, channelSpec, 16u)) continue;
     auto packed = packDspParameters(*definition, node.parameters);
     if (!packed.error.empty()) continue;
     auto item = LayoutNode{.name = node.name, .typeName = definition->typeName, .channelSpec = channelSpec,
@@ -917,7 +930,7 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
     co_return loadError("preset root must contain a pipeline or plugins array");
   }
 
-  const auto layout = options.inferChannelsFromPreset ? inferPresetChannelLayout(pipelineValue) :
+  const auto layout = options.inferChannelsFromPreset ? inferPresetChannelLayout(pipelineValue, options.sampleRate) :
       PresetChannelLayout{options.maxChannels, options.maxChannels};
   options.maxChannels = layout.processingChannels;
 
@@ -1043,11 +1056,6 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
                           .reason = "requires external asset loading"});
       continue;
     }
-    if (activeNodes.size() >= kMaximumInstances) {
-      co_return fail("preset exceeds the native limit of 96 active DSP nodes",
-                       std::move(warnings));
-    }
-
     auto inputBus = std::uint8_t{0};
     auto outputBus = std::uint8_t{0};
     auto channelSpec = std::int8_t{-1};
@@ -1057,6 +1065,16 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
     }
     if (!parseChannel(node.channel, channelSpec)) {
       co_return fail(nodeError(index, "has an unsupported channel selection"),
+                       std::move(warnings));
+    }
+    if (definition->typeName == "JustIntonationPlugin") {
+      if (const auto *reason = justIntonationBypassReason(options.sampleRate, channelSpec, options.maxChannels)) {
+        warnings.push_back({.nodeIndex = index, .pluginName = std::string(node.name), .reason = reason});
+        continue;
+      }
+    }
+    if (activeNodes.size() >= kMaximumInstances) {
+      co_return fail("preset exceeds the native limit of 96 active DSP nodes",
                        std::move(warnings));
     }
     // EffeTune's default pair (-1) has no route on a mono bus.
@@ -1447,7 +1465,7 @@ cardio::promise<bool> DspPipelineEdit::prepare(std::shared_ptr<const std::string
     if (yyjson_arr_size(oldList) != yyjson_arr_size(newList) ||
         yyjson_arr_size(newList) != edit.routes.size()) co_return false;
     if (edit.options.inferChannelsFromPreset) {
-      const auto layout = inferPresetChannelLayout(newList);
+      const auto layout = inferPresetChannelLayout(newList, edit.options.sampleRate);
       if (layout.processingChannels != edit.options.maxChannels ||
           layout.outputChannels != edit.outputs) co_return false;
     }

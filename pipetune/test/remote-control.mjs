@@ -164,6 +164,28 @@ try {
   });
   await next.receive((m) => m.op === "state" && m.pipeline[0]?.vl === -10);
   assert.equal(JSON.parse(cli("--status")).activePluginCount, 1);
+  const tuning = join(process.env.XDG_RUNTIME_DIR, "tuning.effetune_preset");
+  await writeFile(tuning, JSON.stringify([{ nm: "Just Intonation", ch: "34" }]));
+  cli("rate", "set", "48000", "suggest");
+  cli("--load-preset", tuning);
+  for (const rate of ["48000", "44100", "automatic", "192000", "48000"]) {
+    if (rate === "automatic") cli("rate", "set", rate);
+    else cli("rate", "set", rate, "suggest");
+    const status = JSON.parse(cli("--status"));
+    if (rate === "automatic") assert.ok([48000, 96000].includes(status.dspSampleRate));
+    else assert.equal(status.dspSampleRate, Number(rate));
+    const latency = { 48000: 5963, 96000: 11956 }[status.dspSampleRate] ?? 0;
+    assert.equal(status.dspLatencyFrames, latency);
+    assert.equal(status.activePluginCount, latency ? 1 : 0);
+    assert.equal(status.outputPeaks.length, latency ? 4 : 2);
+    assert.equal(status.presetEntries[0].state, latency ? "enabled" : "ignored");
+  }
+  await next.request({ op: "params", index: 0, params: { ch: "A" } });
+  assert.equal(JSON.parse(cli("--status")).activePluginCount, 0);
+  assert.equal(JSON.parse(cli("--status")).dspLatencyFrames, 0);
+  await next.request({ op: "params", index: 0, params: { ch: "34" } });
+  assert.equal(JSON.parse(cli("--status")).dspLatencyFrames, 5963);
+  await next.request({ op: "chain", pipeline: [{ nm: "Volume", en: true, vl: -10 }] });
   cli("rate", "set", "96000", "suggest");
   assert.equal(
     (await next.request({ op: "get" }, "state")).pipeline[0].vl,

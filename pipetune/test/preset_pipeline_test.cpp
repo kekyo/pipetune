@@ -1405,6 +1405,142 @@ static bool testInferredPresetChannels(const std::filesystem::path &directory) {
                "retained preset rebuild must infer the same channel layout");
 }
 
+static double triadPitch(std::span<const float> settled, double nominal) {
+  // Scan one settled second with Goertzel bins spaced 0.02 Hz apart.
+  // The six harmonics of the test chord all fit below 4 kHz.
+  auto peak = 0.0, pitch = 0.0;
+  for (auto bin = -200; bin <= 200; ++bin) {
+    const auto hz = nominal + 0.02 * bin;
+    const auto coefficient = 2.0 * std::cos(2.0 * std::numbers::pi * hz / 8000);
+    auto previous = 0.0, older = 0.0;
+    const auto stride = settled.size() / 8000;
+    for (auto i = 0u; i < 8000; ++i) {
+      const auto value = settled[i * stride] + coefficient * previous - older;
+      older = previous;
+      previous = value;
+    }
+    const auto power = previous * previous + older * older - coefficient * previous * older;
+    if (power > peak) {
+      pitch = hz;
+      peak = power;
+    }
+  }
+  return pitch;
+}
+
+static bool testJustIntonationAudio(const std::filesystem::path &directory) {
+  const auto notes = std::array{261.6255653, 329.6275569, 391.9954360};
+  for (const auto rate : {48000u, 96000u}) {
+    const auto path = writePreset(directory, "triad.effetune_preset", rate == 48000 ?
+        R"([{"nm":"Just Intonation"}])" : R"([{"nm":"Just Intonation","ch":"34","ky":"C","md":"Major"}])");
+    const auto result = pipetune::loadDspPipeline(path, {static_cast<float>(rate), 2, 128, true});
+    const auto latency = rate == 48000 ? 5963u : 11956u;
+    const auto channels = rate == 48000 ? 2u : 4u;
+    if (!check(result.pipeline != nullptr, result.error) ||
+        !check(result.warnings.empty() && result.pipeline->latencyFrames() == latency &&
+               result.pipeline->maxChannels() == channels, "Just Intonation must delay the selected pair"))
+      return false;
+    auto chord = std::vector<float>(2 * rate);
+    for (auto i = rate / 10; i < rate * 8 / 5; ++i) {
+      const auto time = static_cast<double>(i) / rate - 0.1;
+      for (const auto note : notes)
+        for (auto h = 1; h <= 6; ++h)
+          chord[i] += static_cast<float>(0.11 * std::min(1.0, time * 40) *
+              std::sin(2 * std::numbers::pi * note * h * time) / h);
+    }
+    auto pcm = std::vector<float>(channels * 128);
+    auto output = std::vector<float>(chord.size());
+    for (auto start = 0u; start < chord.size(); start += 128) {
+      for (auto ch = 0u; ch < channels; ++ch)
+        std::copy_n(chord.data() + start, 128, pcm.data() + ch * 128);
+      if (!check(result.pipeline->process(pcm, channels, 128, static_cast<double>(start) / rate) ==
+                 pipetune::ProcessStatus::ok, "Just Intonation must process the chord")) return false;
+      for (auto i = 0u; i < 128; ++i) {
+        const auto dry = start + i < latency ? 0.0F : chord[start + i - latency];
+        if (channels == 4 && !check(pcm[i] == dry && pcm[128 + i] == dry,
+            "unselected channels must retain the original chord with delay compensation")) return false;
+        const auto sample = pcm[(channels - 1) * 128 + i];
+        if (!check(std::isfinite(sample) && approximately(sample, pcm[(channels - 2) * 128 + i]),
+                   "identical inputs must produce a finite, centered stereo image")) return false;
+        output[start + i] = sample;
+      }
+    }
+    const auto settled = std::span(output).subspan(latency + rate / 2, rate);
+    const auto root = triadPitch(settled, notes[0]);
+    const auto third = triadPitch(settled, notes[1]);
+    const auto fifth = triadPitch(settled, notes[2]);
+    if (!check(std::abs(root - notes[0]) < 0.1 &&
+               std::abs(1200 * std::log2(third / root / 1.25)) <= 1.37 &&
+               std::abs(1200 * std::log2(fifth / root / 1.5)) <= 0.20,
+               "Just Intonation must bring a major chord within tolerance of 4:5:6")) return false;
+  }
+  return true;
+}
+
+static bool testJustIntonationSelection(const std::filesystem::path &directory) {
+  for (const auto *selection : {"All", "A", "L", "Left", "R", "Right", "1", "2", "16", "34"}) {
+    const auto path = writePreset(directory, "selection.effetune_preset",
+        std::string(R"([{"nm":"Volume","vl":-6},{"nm":"Just Intonation","ch":")") +
+        selection + R"("},{"nm":"Polarity Inversion"}])");
+    const auto infer = std::string_view(selection) != "34";
+    const auto loaded = pipetune::loadDspPipeline(path, {48000, 2, 128, infer});
+    if (!check(loaded.pipeline != nullptr, loaded.error) ||
+        !check(loaded.pipeline->activePluginCount() == 2 && loaded.pipeline->maxChannels() == 2 &&
+               loaded.pipeline->outputChannelCount() == 2 && loaded.pipeline->latencyFrames() == 0 &&
+               loaded.warnings.size() == 1 && loaded.warnings[0].nodeIndex == 1 &&
+               loaded.warnings[0].reason.find("channel") != std::string::npos,
+               "an unsupported channel selection must skip only Just Intonation without widening the bus"))
+      return false;
+    auto pcm = std::array{0.5F, -0.5F};
+    const auto gain = std::pow(10.0F, -6.0F / 20.0F);
+    if (!check(loaded.pipeline->process(pcm, 2, 1, 0) == pipetune::ProcessStatus::ok &&
+               approximately(pcm[0], -0.5F * gain) && approximately(pcm[1], 0.5F * gain),
+               "both neighboring effects must process the undelayed input")) return false;
+  }
+  const auto path = writePreset(directory, "mono.effetune_preset", R"([
+    {"nm":"Just Intonation"},{"nm":"Just Intonation","ch":"1"},{"nm":"Just Intonation","en":false}
+  ])");
+  const auto mono = pipetune::loadDspPipeline(path, {48000, 1, 128});
+  if (!check(mono.pipeline != nullptr, mono.error)) return false;
+  const auto entries = mono.pipeline->presetEntries();
+  return check(mono.pipeline->activePluginCount() == 1 && mono.pipeline->latencyFrames() == 5963 &&
+      mono.warnings.size() == 1 && entries[0].state == pipetune::PresetEntryState::enabled &&
+      entries[1].state == pipetune::PresetEntryState::ignored && entries[2].state == pipetune::PresetEntryState::off,
+      "mono supports the default pair but not an explicit single channel");
+}
+
+static bool testJustIntonationRateChanges(const std::filesystem::path &directory) {
+  const auto path = writePreset(directory, "rates.effetune_preset", R"({"pipeline":[
+    {"name":"Volume","parameters":{"vl":-6}},
+    {"name":"Just Intonation","channel":"34","parameters":{"ky":"F#","md":"Minor"}},
+    {"name":"Polarity Inversion"}
+  ]})");
+  auto loaded = pipetune::loadDspPipeline(path, {48000, 2, 128, true});
+  if (!check(loaded.pipeline != nullptr, loaded.error)) return false;
+  std::filesystem::remove(path);
+  for (const auto rate : {44100u, 96000u, 192000u, 48000u}) {
+    loaded = pipetune::rebuildDspPipeline(*loaded.pipeline, {static_cast<float>(rate), 2, 128, true});
+    if (!check(loaded.pipeline != nullptr, loaded.error)) return false;
+    const auto latency = rate == 48000 ? 5963u : rate == 96000 ? 11956u : 0u;
+    if (!check(loaded.pipeline->latencyFrames() == latency &&
+               loaded.pipeline->activePluginCount() == (latency ? 3u : 2u) &&
+               loaded.pipeline->maxChannels() == (latency ? 4u : 2u) &&
+               loaded.pipeline->outputChannelCount() == (latency ? 4u : 2u),
+               "rebuilding at the effective DSP rate must restore or skip the selected pair")) return false;
+    if (latency) {
+      if (!check(loaded.warnings.empty(), "a supported rate must clear bypass diagnostics")) return false;
+    } else {
+      auto pcm = std::array{1.0F, -1.0F};
+      if (!check(loaded.warnings.size() == 1 && loaded.warnings.front().pluginName == "Just Intonation" &&
+                 loaded.warnings.front().reason.find("48") != std::string::npos &&
+                 loaded.pipeline->process(pcm, 2, 1, 0) == pipetune::ProcessStatus::ok &&
+                 approximately(pcm[0], -std::pow(10.0F, -6.0F / 20.0F)) && approximately(pcm[1], -pcm[0]),
+                 "unsupported rates must explain the bypass and preserve gain and polarity")) return false;
+    }
+  }
+  return true;
+}
+
 static bool testUnsupportedMidiPlayer(const std::filesystem::path &directory) {
   const auto path = writePreset(directory, "midi-player.effetune_preset", R"json({"pipeline":[
     {"name":"SoundFont Player","channel":"1516","parameters":{"sf":"not-an-instrument"}},
@@ -1519,7 +1655,10 @@ int main() {
   const auto visualizers = testVisualizationPresets(directory);
   const auto midi = testUnsupportedMidiPlayer(directory);
   const auto memory = testSfzFixedPreparationBudget(directory);
-  const auto passed = memory && midi && testLiveAudioMarkers(directory) && effects212 && analog && testPresetEntries(directory) && attack && bass && bassWidth && visualizers &&
+  const auto selection = testJustIntonationSelection(directory);
+  const auto rates = testJustIntonationRateChanges(directory);
+  const auto passed = selection && rates && testJustIntonationAudio(directory) &&
+      memory && midi && testLiveAudioMarkers(directory) && effects212 && analog && testPresetEntries(directory) && attack && bass && bassWidth && visualizers &&
       testFirCrossoverRouting(directory) && testFirCrossoverBands(directory) &&
       testEffeTune210Pipeline(directory) && testSpatialMapper(directory) && testTvAudioSimulator(directory) &&
       testBypassPipeline() && testCanonicalPreset(directory) && testDefaultChannelSelection(directory) &&
