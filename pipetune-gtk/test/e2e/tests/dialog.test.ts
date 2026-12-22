@@ -2665,6 +2665,30 @@ describe('PipeTune GTK dialog', () => {
     ).not.toContain('showing');
   });
 
+  it('keeps every translated tab within the compact settings pane', async () => {
+    session = await launchPipeTuneGtk();
+    await waitForConnected();
+    await writeFile(session.languageConfigPath, '[ui]\nlanguage=ru\n');
+    await session.restartApplication();
+    await waitForLabel('connectionSummaryLabel', 'Подключено и отслеживается');
+    const window = await getElement('mainWindow', 'window');
+    await window.resizeTo(900, 560);
+    const tabs = await getElement('settingsSwitcher', 'container');
+    await toPass(async () => {
+      expect((await window.bounds()).width).toBe(900);
+      await expectInsideWindow(tabs, window);
+      await expectInsideWindow(
+        await getWidget('status-system-connection'),
+        window
+      );
+    });
+    await selectSettingsPage('advanced');
+    await expectInsideBounds(
+      await getWidget('languageCombo'),
+      await window.bounds()
+    );
+  });
+
   it('uses expanded settings-pane space for long status values', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
