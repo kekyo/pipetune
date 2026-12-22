@@ -278,10 +278,10 @@ static void checkEffeTuneCatalog(const BackendApi &api) {
       "AdaptivePredictionEffectPlugin", "SFZNotePlayerPlugin", "SoundFontPlayerPlugin",
       "NetworkReceivePlugin", "NetworkSendPlugin", "HeadphoneEQPlugin", "SpeakerDistortionCorrectionPlugin"};
   check(api.kernelCount() == 117u,
-        "EffeTune 2.19 backend catalog must contain 117 kernels");
+        "EffeTune 2.20 backend catalog must contain 117 kernels");
   for (const auto typeName : addedTypes) {
     check(findKernelIndex(api, typeName) < api.kernelCount(),
-          "EffeTune 2.19 backend catalog must contain every required kernel");
+          "EffeTune 2.20 backend catalog must contain every required kernel");
   }
   struct Contract {
     std::string_view type;
@@ -297,7 +297,7 @@ static void checkEffeTuneCatalog(const BackendApi &api) {
            Contract{"SFZNotePlayerPlugin", 0x3785c6edu, 21u, 1073741824u},
            Contract{"NetworkReceivePlugin", 0x811c9dc5u, 0u, 0u},
            Contract{"NetworkSendPlugin", 0x811c9dc5u, 0u, 0u},
-           Contract{"SoundFontPlayerPlugin", 0x25427170u, 13u, 1073741824u},
+           Contract{"SoundFontPlayerPlugin", 0x98b0761bu, 15u, 1073741824u},
            Contract{"FifteenBandPEQPlugin", 0x5b2fb687u, 76u, 0u},
            Contract{"HeadphoneEQPlugin", 0xaf58b189u, 2u, 33554432u},
            Contract{"SpeakerDistortionCorrectionPlugin", 0x25d6dbd8u, 4u, 33554432u},
@@ -309,10 +309,10 @@ static void checkEffeTuneCatalog(const BackendApi &api) {
     check(api.kernelParamsHash(index) == contract.hash && definition != nullptr &&
               definition->floatCount == contract.floats &&
               api.kernelParamBytesCapacity(index) == 0u,
-          "EffeTune 2.19 kernels must expose their official parameter layouts");
+          "EffeTune 2.20 kernels must expose their official parameter layouts");
     for (auto slot = 0u; slot < 4u; ++slot)
       check(api.kernelAssetCapacity(index, slot) == (slot == 0u ? contract.assetBytes : 0u),
-            "EffeTune 2.19 kernels must expose their official asset capacities");
+            "EffeTune 2.20 kernels must expose their official asset capacities");
   }
   const auto phaseSelectIndex = findKernelIndex(api, "PhaseSelectEqPlugin");
   check(phaseSelectIndex < api.kernelCount(),
