@@ -1,5 +1,12 @@
 # Details
 
+## Effect channels
+
+When an EffeTune 2.20.0 preset omits an effect's channel selection, the effect applies to the first two channels.
+In mono mode (`pipetune --preset … --channels 1`), it applies to the sole channel.
+To process three or more channels together, select `A` on an effect that supports all channels.
+[EffeTune channel selection](https://github.com/Frieve-A/effetune/blob/v2.20.0/js/audio/dsp-pipeline-descriptor.js)
+
 ## Presets with Live Audio Send or Receive
 
 Live Audio Send and Live Audio Receive mark where EffeTune sends or receives network audio.
@@ -257,9 +264,12 @@ SoundFont Note Player is the new name for SFZ Note Player in EffeTune 2.17.0.
 PipeTune uses existing SFZ instruments to play notes detected in the audio input.
 SF2/SF3 instruments are not supported. Their presence in the registry does not
 prevent loading an SFZ, but selecting one rejects the replacement and retains
-the active audio processing. The MIDI-only SoundFont Player is omitted with a
-warning; supported DSPs in the same preset continue processing.
-See the [official plugin guide](https://github.com/Frieve-A/effetune/blob/v2.17.0/docs/plugins/others.md)
+the active audio processing.
+
+PipeTune skips the MIDI-only SoundFont Player and shows a warning when it is enabled.
+The tuning system and key added in EffeTune 2.20.0 apply only to that player.
+Supported effects in the same preset continue processing.
+See the [official plugin guide](https://github.com/Frieve-A/effetune/blob/v2.20.0/docs/plugins/others.md)
 for the distinction between these plugins.
 
 SFZ supports includes, inherited regions, loops, and envelopes. WAV, AIFF, and FLAC

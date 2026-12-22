@@ -1,5 +1,12 @@
 # 詳細
 
+## エフェクトの対象チャンネル
+
+EffeTune 2.20.0のプリセットでエフェクトの対象チャンネルを省略すると、先頭の2チャンネルに効果がかかります。
+`pipetune --preset … --channels 1`でモノラル処理を指定した場合の対象は、1チャンネル目です。
+3チャンネル以上をまとめて処理するには、全チャンネルに対応するエフェクトで`A`を選びます。
+[EffeTuneのチャンネル指定](https://github.com/Frieve-A/effetune/blob/v2.20.0/js/audio/dsp-pipeline-descriptor.js)
+
 ## Live Audio Send／Receiveを含むプリセット
 
 Live Audio SendとLive Audio Receiveは、EffeTuneでネットワーク音声を送受信する位置を示すマーカーです。
@@ -236,9 +243,12 @@ Room EQの補正を有効にしたままDSPが無音で休止した場合、再�
 SoundFont Note Playerは、EffeTune 2.17.0でSFZ Note Playerから改名されたDSPです。
 PipeTuneでは、入力音から検出した音符を既存のSFZ音源で鳴らします。
 SF2/SF3音源は未対応です。登録一覧に混在していてもSFZは読み込めますが、SF2/SF3を選ぶと
-読込を拒否して、それまでの音声処理を保ちます。MIDI専用のSoundFont Playerは警告して除外し、
-同じプリセットの対応済みDSPは処理を続けます。
-両DSPの違いは[公式プラグインガイド](https://github.com/Frieve-A/effetune/blob/v2.17.0/docs/i18n/ja/plugins/others.md)を参照してください。
+読み込みを拒否して、それまでの音声処理を保ちます。
+
+MIDI専用のSoundFont Playerが有効な場合は警告を表示し、このプレーヤーを除外します。
+EffeTune 2.20.0で加わった調律方式と調の設定も、このプレーヤー専用です。
+同じプリセットの対応済みエフェクトは処理を続けます。
+両プレーヤーの違いは[公式プラグインガイド](https://github.com/Frieve-A/effetune/blob/v2.20.0/docs/i18n/ja/plugins/others.md)を参照してください。
 
 SFZのinclude、領域継承、ループ、エンベロープ等を扱います。対応する外部サンプルは、
 WAV・AIFF・FLACのmono / stereoです。
