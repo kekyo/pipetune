@@ -1538,18 +1538,29 @@ static void renderStatusArtwork(GtkRuntime *runtime) {
                     trayTooltip(runtime->state));
 }
 
+static int outputMeterColumns(const MainWindowUi &ui) {
+  return static_cast<int>(std::max(ui.outputLevelRows.size(), ui.mixedOutputRows.size()));
+}
+
 static void render(GtkRuntime *runtime) {
   if (runtime == nullptr || runtime->ui.window == nullptr) {
     return;
   }
   renderStatusArtwork(runtime);
   renderStatusRows(runtime);
+  const auto previousColumns = outputMeterColumns(runtime->ui);
   renderOutputLevels(runtime->ui, runtime->state.runtime.outputConfiguration,
       runtime->state.runtime.outputPeaks,
       runtime->state.connection == ControlConnectionState::connected);
   renderMixedOutputLevels(runtime->ui, runtime->state.runtime.outputConfiguration,
       runtime->state.runtime.mixedOutputPeaks,
       runtime->state.connection == ControlConnectionState::connected);
+  // GTK otherwise reallocates only the overlay whose children changed.
+  if (previousColumns != outputMeterColumns(runtime->ui)) {
+    for (auto *host : {runtime->ui.outputLevelMeters, runtime->ui.mixedOutputMeters}) {
+      gtk_widget_queue_allocate(gtk_widget_get_parent(host));
+    }
+  }
   renderSettingsControls(runtime);
   updateRemoteControlPanel(runtime->remotePanel, runtime->controlClient,
       runtime->state.connection == ControlConnectionState::connected && runtime->state.hasRuntimeStatus
@@ -2881,7 +2892,27 @@ static void scheduleReconnect(GtkRuntime *runtime) {
       kReconnectDelaySeconds, reconnectControl, runtime);
 }
 
+// Overlay children can shrink without imposing their combined label widths
+// on the window. Both rows use the larger channel count for matching columns.
+static gboolean positionOutputMeters(GtkOverlay *overlay, GtkWidget *host,
+                                      GdkRectangle *area, gpointer userData) {
+  const auto &ui = static_cast<GtkRuntime *>(userData)->ui;
+  const auto &rows = host == ui.outputLevelMeters ? ui.outputLevelRows : ui.mixedOutputRows;
+  if (rows.empty()) return FALSE;
+  const auto columns = outputMeterColumns(ui);
+  const auto width = gtk_widget_get_allocated_width(GTK_WIDGET(overlay));
+  const auto height = gtk_widget_get_allocated_height(GTK_WIDGET(overlay));
+  const auto pitch = std::max(1, width / columns);
+  *area = {(width - pitch * columns) / 2, 0, pitch * static_cast<int>(rows.size()), height};
+  for (const auto &row : rows) layoutOutputLevelMeter(row, pitch, height);
+  return TRUE;
+}
+
 static void connectMainWindowSignals(GtkRuntime *runtime) {
+  for (auto *host : {runtime->ui.outputLevelMeters, runtime->ui.mixedOutputMeters}) {
+    g_signal_connect(gtk_widget_get_parent(host), "get-child-position",
+                     G_CALLBACK(positionOutputMeters), runtime);
+  }
   g_signal_connect(runtime->ui.window, "delete-event",
                    G_CALLBACK(onWindowDelete), runtime);
   g_signal_connect(runtime->ui.window, "key-press-event",

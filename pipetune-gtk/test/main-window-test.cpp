@@ -33,7 +33,10 @@ static bool checkWidgetTypes(const pipetune_gtk::MainWindowUi &ui) {
   return check(GTK_IS_BOX(gtk_builder_get_object(ui.builder, "outputLevelMeters")),
                "output channel meter host must exist in both output modes") &&
          check(GTK_IS_BOX(gtk_builder_get_object(ui.builder, "mixedOutputMeters")),
-               "mixed output meter host must exist on the output page") &&
+               "mixed output meter host must exist") &&
+         check(gtk_widget_is_ancestor(ui.outputLevelMeters, ui.persistentStatusPane) &&
+                   gtk_widget_is_ancestor(ui.mixedOutputMeters, ui.persistentStatusPane),
+               "both sets of output meters must stay beside every page") &&
          check(GTK_IS_APPLICATION_WINDOW(ui.window),
                "main window type differs") &&
          check(GTK_IS_BUTTON(ui.closeButton),

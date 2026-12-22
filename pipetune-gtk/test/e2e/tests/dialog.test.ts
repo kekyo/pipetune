@@ -575,12 +575,11 @@ describe('PipeTune GTK dialog', () => {
     await expectPeak(2, 20 * Math.log10(0.25));
     const meters = await getElement('outputLevelMeters', 'container');
     expect(await meters.getChildCount()).toBe(2);
-    const mode = await getElement('outputModeCombo', 'comboBox');
+    const load = await getElement('status-dsp-load-meter', 'progressBar');
     await toPass(async () => {
       const meterBounds = (await meters.capture()).bounds;
-      expect(meterBounds.y + meterBounds.height).toBeLessThan(
-        (await mode.capture()).bounds.y
-      );
+      const loadBounds = (await load.capture()).bounds;
+      expect(meterBounds.y).toBeGreaterThan(loadBounds.y + loadBounds.height);
     });
 
     await session.setOutputPeaks([0.5, 0.25, 0.125, 0]);
@@ -668,10 +667,90 @@ describe('PipeTune GTK dialog', () => {
     });
   }
 
-  it('records output meter movement and clearing in video', async () => {
+  it('keeps all channels aligned below the load meter even with the action log open', async () => {
     session = await launchPipeTuneGtk();
     await waitForConnected();
-    await selectSettingsPage('output');
+    const window = await getElement('mainWindow', 'window');
+    await window.resizeTo(900, 560);
+    await resizeStatusPaneTo(340);
+    const pane = await getWidget('persistentStatusPane');
+    const load = await getWidget('status-dsp-load-meter');
+    const dsp = await getWidget('output-level-1');
+    const single = (await dsp.capture()).bounds;
+    await session.setMixedOutputPeaks([0, 0, 0.5, 0.25]);
+    const mixed = await getWidget('mixed-output-level-1');
+    await toPass(async () => {
+      const upper = (await dsp.capture()).bounds;
+      const lower = (await mixed.capture()).bounds;
+      expect(upper.x).toBe(lower.x);
+      expect(upper.height).toBeLessThan(single.height);
+      expect(upper.y + upper.height).toBeLessThan(lower.y);
+    });
+    const peaks = Array.from({ length: 16 }, (_, index) => (index + 1) / 16);
+    // A width change in just one of the two signals must reflow both rows.
+    for (const next of [peaks, [0.25, 0.5]]) {
+      await session.setMixedOutputPeaks(next);
+      const row = await getElement('mixedOutputMeters', 'container');
+      await toPass(async () => {
+        expect(await row.getChildCount()).toBe(next.length);
+        const first = await getWidget('mixed-output-level-1');
+        expect((await dsp.capture()).bounds.x).toBe(
+          (await first.capture()).bounds.x
+        );
+      });
+    }
+    await session.setOutputPeaks(peaks);
+    await session.setMixedOutputPeaks(peaks);
+    await (await getElement('logToggleButton', 'toggleButton')).toggle();
+    const drawer = await getWidget('logDrawer');
+    const footer = await getWidget('dialogFooter');
+    await toPass(async () => {
+      const bounds = (await drawer.capture()).bounds;
+      expect(bounds.height).toBeGreaterThanOrEqual(120);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(
+        (await footer.capture()).bounds.y
+      );
+      expect((await window.bounds()).height).toBe(560);
+    });
+    const area = (await pane.capture()).bounds;
+    const loadBounds = (await load.capture()).bounds;
+    let right = area.x;
+    for (let channel = 1; channel <= 16; channel += 1) {
+      const upper = await getElement(
+        `output-level-${String(channel)}`,
+        'progressBar'
+      );
+      const lower = await getElement(
+        `mixed-output-level-${String(channel)}`,
+        'progressBar'
+      );
+      const a = (await upper.capture()).bounds;
+      const b = (await lower.capture()).bounds;
+      expect(a.x).toBeGreaterThanOrEqual(right);
+      expect(a.x).toBe(b.x);
+      expect(a.width).toBeGreaterThan(0);
+      expect(a.y).toBeGreaterThan(loadBounds.y + loadBounds.height);
+      expect(a.height).toBeGreaterThanOrEqual(30);
+      expect(a.y + a.height).toBeLessThan(b.y);
+      expect(b.height).toBeGreaterThanOrEqual(30);
+      expect(b.y + b.height).toBeLessThanOrEqual(area.y + area.height);
+      expect((await upper.info()).name).toContain(`Ch ${String(channel)}:`);
+      right = a.x + a.width;
+    }
+    expect(right).toBeLessThanOrEqual(area.x + area.width);
+    await (await getElement('logToggleButton', 'toggleButton')).toggle();
+    await session.setMixedOutputPeaks([]);
+    await toPass(async () => {
+      const first = await getWidget('output-level-1');
+      expect((await first.capture()).bounds.height).toBeGreaterThan(
+        single.height / 2
+      );
+    });
+  });
+
+  it('records output meter movement and clearing across page changes in video', async () => {
+    session = await launchPipeTuneGtk();
+    await waitForConnected();
     await session.setMixedOutputPeaks([0, 0]);
     const window = await getElement('mainWindow', 'window');
     await window.resizeTo(1200, 930);
@@ -751,11 +830,14 @@ describe('PipeTune GTK dialog', () => {
     try {
       // Wait for encoded frames of each confirmed state, rather than sleeping
       // for an assumed draw interval on fast or emulated test environments.
-      for (const peaks of [
+      for (const [step, peaks] of [
         [0.5, 0, 0, 0.25],
         [0, 0.25, 0.5, 0],
         [0, 0, 0, 0],
-      ]) {
+      ].entries()) {
+        await selectSettingsPage(
+          (['processing', 'output', 'status'] as const)[step]
+        );
         await session.setOutputPeaks(peaks.slice(0, 2));
         await session.setMixedOutputPeaks(peaks.slice(2));
         await toPass(async () => {
@@ -851,19 +933,13 @@ describe('PipeTune GTK dialog', () => {
       'Video must show independent DSP and mixed peaks, then all bars empty in order'
     ).toBe(3);
     await window.resizeTo(900, 560);
-    const dspBounds = (await bars[0]?.capture())?.bounds;
-    if (dspBounds === undefined)
-      throw new Error('DSP meter bounds unavailable');
-    await session.app.input.moveMouseTo(
-      dspBounds.x + Math.floor(dspBounds.width / 2),
-      dspBounds.y + Math.floor(dspBounds.height / 2)
-    );
-    for (let step = 0; step < 10; step += 1) {
-      if ((await bars[2]?.info())?.states.includes('showing')) break;
-      await session.app.input.scrollWheel(0, 1);
+    for (const bar of bars) {
+      expect((await bar.info()).states).toContain('showing');
+      await expectInsideBounds(
+        bar,
+        (await (await getWidget('persistentStatusPane')).capture()).bounds
+      );
     }
-    expect((await bars[2]?.info())?.states).toContain('showing');
-    expect((await bars[2]?.capture())?.clipped).toBe(false);
   });
 
   it('records steady DSP load while duplicate statuses move output meters', async () => {
@@ -2518,7 +2594,7 @@ describe('PipeTune GTK dialog', () => {
       ['processingEnabledSwitch', 'presetCombo', 'presetChooser'],
       ['rateCombo', 'rateEnforcementCombo'],
       ['dspBackendCombo', 'dspIdleEnabledSwitch', 'dspIdleTimeoutSpin'],
-      ['outputLevelMeters', 'outputModeCombo'],
+      ['outputModeCombo', 'outputSummaryScroll', 'outputConfigureButton'],
       ['remoteEnabled', 'remoteAddress', 'remotePort', 'remoteTls'],
       [
         'languageCombo',
@@ -2528,6 +2604,7 @@ describe('PipeTune GTK dialog', () => {
       ],
     ] as const;
 
+    await session.setMixedOutputPeaks([0.1, 0.2]);
     for (const [width, height] of [
       [1080, 680],
       [900, 560],
@@ -2558,23 +2635,12 @@ describe('PipeTune GTK dialog', () => {
             settingsCapture.bounds
           );
         }
-        if (settingsPages[page] === 'output') {
-          // Output meters add content above the device list. Compact windows
-          // must keep every control reachable through the page scrollbar.
-          const scroll = await getElement('outputScrollbar', 'scrollbar');
-          await toPass(async () => {
-            await scroll.setValue((await scroll.valueInfo()).maximum);
-            for (const controlId of [
-              'outputSummaryScroll',
-              'outputConfigureButton',
-            ]) {
-              await expectInsideBounds(
-                await getWidget(controlId),
-                settingsCapture.bounds
-              );
-            }
-          });
-          await scroll.setValue(0);
+        // The meters stay in the left pane, leaving the device list and
+        // configuration action reachable without scrolling the Output page.
+        for (const id of ['output-level-1', 'mixed-output-level-1']) {
+          const bar = await getWidget(id);
+          expect((await bar.info()).states).toContain('showing');
+          await expectInsideBounds(bar, (await statusPane.capture()).bounds);
         }
       }
     }

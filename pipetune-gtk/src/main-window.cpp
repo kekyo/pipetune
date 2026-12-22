@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <string>
+#include <utility>
 
 namespace pipetune_gtk {
 
@@ -34,20 +35,20 @@ static void renderLevelRows(GtkWidget *host,
     for (const auto &row : rows) gtk_widget_destroy(row.root);
     rows.clear();
     for (auto index = std::size_t{0}; index < count; ++index) {
-      auto row = createOutputLevelMeter();
+      auto row = createOutputLevelMeter(index + 1);
 #ifdef PIPETUNE_GTK_E2E_ACCESSIBILITY
       gestament_gtk_assign_accessible_id(row.levelBar,
           (std::string(accessiblePrefix) + std::to_string(index + 1)).c_str());
 #endif
-      gtk_box_pack_start(GTK_BOX(host), row.root, FALSE, FALSE, 0);
-      rows.push_back(row);
+      gtk_box_pack_start(GTK_BOX(host), row.root, TRUE, TRUE, 0);
+      rows.push_back(std::move(row));
     }
     gtk_widget_show_all(host);
   }
   for (auto index = std::size_t{0}; index < count; ++index) {
     const auto purpose = !single && index < configuration.channels.size()
         ? std::string_view(configuration.channels[index].label) : std::string_view{};
-    updateOutputLevelMeter(rows[index], "Ch " + std::to_string(index + 1), purpose,
+    updateOutputLevelMeter(rows[index], purpose,
         connected && index < peaks.size() ? std::optional<float>{peaks[index]} : std::nullopt);
   }
 }

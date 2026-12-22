@@ -19,16 +19,16 @@ static bool check(bool condition, std::string_view message) {
 
 int main(int argc, char **argv) {
   gtk_init(&argc, &argv);
-  const auto left = pipetune_gtk::createOutputLevelMeter();
-  const auto right = pipetune_gtk::createOutputLevelMeter();
+  const auto left = pipetune_gtk::createOutputLevelMeter(3);
+  const auto right = pipetune_gtk::createOutputLevelMeter(4);
   const auto update = [&](std::optional<float> peak) {
-    pipetune_gtk::updateOutputLevelMeter(left, "Ch 3", "Bass Left", peak);
+    pipetune_gtk::updateOutputLevelMeter(left, "Bass Left", peak);
   };
   const auto valueText = [&] {
     return std::string_view(gtk_label_get_text(GTK_LABEL(left.valueLabel)));
   };
   update(0.5F);
-  pipetune_gtk::updateOutputLevelMeter(right, "Ch 4", "", 0.0F);
+  pipetune_gtk::updateOutputLevelMeter(right, "", 0.0F);
   auto valid = check(valueText() == "-6.0", "half-scale peak must be -6.0 dBFS") &&
       check(std::abs(gtk_level_bar_get_value(GTK_LEVEL_BAR(left.levelBar)) - 53.9794) < 0.001,
           "peak bar must use logarithmic amplitude") &&
@@ -38,6 +38,19 @@ int main(int argc, char **argv) {
           "logical channel identity must be visible") &&
       check(std::string_view(atk_object_get_name(gtk_widget_get_accessible(left.levelBar))) ==
           "Ch 3 · Bass Left: -6.0 dBFS", "accessible peak must include channel and purpose");
+  pipetune_gtk::layoutOutputLevelMeter(left, 19, 100);
+  update(0.25F);
+  auto *tooltip = gtk_widget_get_tooltip_text(left.root);
+  valid = check(!gtk_widget_get_visible(left.valueLabel) &&
+      gtk_widget_get_visible(left.channelLabel) &&
+      std::string_view(gtk_label_get_text(GTK_LABEL(left.channelLabel))) == "3" &&
+      tooltip != nullptr && std::string_view(tooltip).starts_with("Ch 3 · Bass Left: -12.0 dBFS"),
+      "a narrow meter must keep its channel and expose live peaks on hover") && valid;
+  g_free(tooltip);
+  pipetune_gtk::layoutOutputLevelMeter(left, 80, 100);
+  valid = check(gtk_widget_get_visible(left.valueLabel) && valueText() == "-12.0" &&
+      std::string_view(gtk_label_get_text(GTK_LABEL(left.channelLabel))) == "Ch 3",
+      "widening a meter must restore the current value and full channel label") && valid;
   update(0.0F);
   valid = check(valueText() == "−∞" && gtk_level_bar_get_value(GTK_LEVEL_BAR(left.levelBar)) == 0,
       "silence must clear the previous peak") && valid;
