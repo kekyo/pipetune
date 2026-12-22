@@ -33,6 +33,15 @@
 
 namespace pipetune {
 
+bool DspBackendApi::hasLiveEngine() const noexcept {
+  return live && live->engineCreate && live->engineDestroy && live->enginePrepare && live->engineReset &&
+      live->instanceCreate && live->instanceReset && live->instanceSetParams && live->instanceSetParamBytes &&
+      live->instanceAssetCopy && live->instanceAssetState && live->instanceProcess && live->arenaCombinedPtr &&
+      live->pipelineConfigure && live->pipelineLatency && live->pipelineProcess &&
+      live->newAsset && live->deleteAsset && live->captureAsset && live->prepareAsset && live->applyAsset &&
+      live->newRoute && live->deleteRoute && live->captureRoute && live->prepareRoute && live->publishRoute;
+}
+
 struct DspBackend::Impl {
   DspBackendVariant variant = DspBackendVariant::scalar;
   std::filesystem::path libraryPath;
@@ -280,6 +289,13 @@ static bool loadRemainingSymbols(void *handle, DspBackendApi &api,
   PIPETUNE_LOAD_DSP_SYMBOL(instanceAssetCopy,
                            pipetune_effetune_instance_asset_copy_v1)
 #undef PIPETUNE_LOAD_DSP_SYMBOL
+  decltype(&pipetune_effetune_live_api_v1) getLive = nullptr;
+  if (!loadSymbol(handle, "pipetune_effetune_live_api_v1", getLive, error)) return false;
+  api.live = getLive(sizeof(pipetune_live_api));
+  if (!api.hasLiveEngine()) {
+    error = "DSP backend has an incompatible live engine interface";
+    return false;
+  }
   return true;
 }
 

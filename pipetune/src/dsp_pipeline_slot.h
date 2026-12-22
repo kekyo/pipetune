@@ -245,6 +245,7 @@ public:
   DspPerformanceCounters performanceCounters() const noexcept;
 
 private:
+  friend class DspPipelineEdit;
   struct ProtectedPipelineSelection {
     DspPipeline *pipeline;
     std::uint64_t generation;

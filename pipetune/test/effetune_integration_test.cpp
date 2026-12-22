@@ -10,6 +10,7 @@
 #include <pipetune/version.h>
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <iostream>
 #include <vector>
@@ -22,6 +23,47 @@ static bool check(bool condition, std::string_view message) {
     ++failures;
   }
   return condition;
+}
+
+static void testLiveReverb(const pipetune_live_api &api) {
+  const auto engine = std::unique_ptr<pipetune_engine, decltype(api.engineDestroy)>(api.engineCreate(), api.engineDestroy);
+  auto *e = engine.get();
+  if (!check(e && api.enginePrepare(e, 48000, 2, 128, 0) == ET_OK, "live engine preparation")) return;
+  const auto id = api.instanceCreate(e, "IRReverbPlugin");
+  const auto *ir = pipetune::findDspByTypeName("IRReverbPlugin");
+  const auto params = std::array{0.f, 1.f, 1.f, 0.f, 0.f, 0.f, 0.f};
+  if (!check(id && ir && api.instanceSetParams(e, id, params.data(), params.size(), ir->hash, 0) == ET_OK,
+             "IR Reverb must accept a wet-only setting")) return;
+  auto data = std::array<std::uint32_t, 8 + 257>{0x31415445u, 1, 257, 48000, 1};
+  const auto info = pipetune_effetune_asset_info_v1{1, 257, 1, 128, 1, 0, 0, 2, 16u * 1024u * 1024u, sizeof(data)};
+  const auto bytes = reinterpret_cast<const std::uint8_t *>(data.data());
+  const auto prepare = [&](float value) {
+    auto change = std::unique_ptr<pipetune_asset_change, decltype(api.deleteAsset)>(api.newAsset(), api.deleteAsset);
+    data[8] = std::bit_cast<std::uint32_t>(value);
+    if (!check(change && api.captureAsset(e, id, change.get()) == ET_OK &&
+        api.prepareAsset(change.get(), &info, bytes, sizeof(data), ET_ASSET_F32_MULTICH) == ET_OK,
+        "prepare impulse response outside the processing block")) change.reset();
+    return change;
+  };
+  auto stale = prepare(0.75f);
+  for (auto gain : {0.5f, -0.25f}) {
+    auto update = prepare(gain);
+    if (!check(update && api.applyAsset(e, update.get()) == ET_OK, "install live impulse response")) return;
+    check(stale && api.applyAsset(e, stale.get()) == ET_ERR_STATE, "a superseded impulse must not replace the live one");
+    auto pcm = std::array<float, 256>{};
+    for (auto block = 0; block < 64; ++block) {
+      pcm.fill(0.f);
+      if (block == 62) pcm.front() = 1.f;
+      if (!check(api.instanceProcess(e, id, pcm.data(), 2, 128, block / 375.0) == ET_OK,
+                 "render the current response")) return;
+    }
+    check(api.instanceAssetState(e, id, 0) == ET_ASSET_STATE_ACTIVE &&
+        std::abs(pcm.front() - gain) < 0.0002f, "the latest impulse must sound after 128 frames");
+  }
+  auto clear = std::unique_ptr<pipetune_asset_change, decltype(api.deleteAsset)>(api.newAsset(), api.deleteAsset);
+  check(clear && api.captureAsset(e, id, clear.get()) == ET_OK &&
+      api.prepareAsset(clear.get(), nullptr, nullptr, 0, 0) == ET_OK && api.applyAsset(e, clear.get()) == ET_OK &&
+      api.instanceAssetState(e, id, 0) == ET_ASSET_STATE_NONE, "clear a resident impulse response");
 }
 
 static void testAnalyzerParameters(const pipetune::DspBackendApi &api) {
@@ -102,7 +144,7 @@ static void testMatrixReset(const pipetune::DspBackendApi &api) {
 
 int main(int argc, char **argv) {
   if (argc != 2) return 2;
-  check(pipetune::effetuneVersion() == "2.19.0", "the embedded app version must be 2.19.0");
+  check(pipetune::effetuneVersion() == "2.20.0", "the embedded app version must be 2.20.0");
   check(pipetune::generatedDspCatalog().size() == 117, "the app catalog must contain 117 DSPs");
   struct Contract {
     const char *type;
@@ -117,7 +159,7 @@ int main(int argc, char **argv) {
            Contract{"SFZNotePlayerPlugin", 0x3785c6edu, 21u, 1073741824u},
            Contract{"NetworkReceivePlugin", 0x811c9dc5u, 0u, 0u},
            Contract{"NetworkSendPlugin", 0x811c9dc5u, 0u, 0u},
-           Contract{"SoundFontPlayerPlugin", 0x25427170u, 13u, 1073741824u},
+           Contract{"SoundFontPlayerPlugin", 0x98b0761bu, 15u, 1073741824u},
            Contract{"FifteenBandPEQPlugin", 0x5b2fb687u, 76u, 0u},
            Contract{"HeadphoneEQPlugin", 0xaf58b189u, 2u, 33554432u},
            Contract{"SpeakerDistortionCorrectionPlugin", 0x25d6dbd8u, 4u, 33554432u},
@@ -134,8 +176,8 @@ int main(int argc, char **argv) {
   if (const auto *player = pipetune::findDspByDisplayName("SoundFont Player")) {
     const auto defaults = pipetune::packDspParameters(*player, nullptr);
     check(defaults.error.empty() &&
-              defaults.floats == std::vector<float>{0, 256, 0, 0, 1, -1, 0, 0, 1, 1, 1, 0, 0},
-          "SoundFont Player must pack the voice, preview and MIDI defaults");
+              defaults.floats == std::vector<float>{0, 256, 0, 0, 1, -1, 0, 0, 1, 1, 1, 0, 0, 0, 0},
+          "SoundFont Player must pack the voice, preview, MIDI and tuning defaults");
   }
 
   const auto discovered = pipetune::discoverDspBackends();
@@ -145,6 +187,15 @@ int main(int argc, char **argv) {
   for (const auto &backend : backends) {
     if (!check(backend != nullptr, "the scalar backend must be available")) continue;
     const auto &api = pipetune::dspBackendApi(*backend);
+    auto incomplete = *api.live;
+    auto candidate = api;
+    candidate.live = &incomplete;
+    incomplete.applyAsset = nullptr;
+    check(!candidate.hasLiveEngine(), "reject a native table missing asset publication");
+    incomplete = *api.live;
+    incomplete.publishRoute = nullptr;
+    check(!candidate.hasLiveEngine(), "reject a native table missing routing publication");
+    testLiveReverb(*api.live);
     testAnalyzerParameters(api);
     testMatrixReset(api);
     const auto engine = api.engineCreate();

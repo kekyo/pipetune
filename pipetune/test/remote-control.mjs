@@ -325,6 +325,26 @@ try {
     assert.equal(status.activePluginCount, 1);
     assert.ok(status.dspLatencyFrames > 0, stage.nm);
   }
+  const liveIr = { nm: "IR Reverb", en: true, ir: id, cr: "full", lt: 128 };
+  const trim = { nm: "Volume", en: true, vl: -3 };
+  await next.request({ op: "chain", pipeline: [liveIr, trim] });
+  await next.request({ op: "bypass", on: true });
+  await next.request({ op: "params", index: 0, params: { lt: 256 } });
+  assert.equal(JSON.parse(cli("--status")).dspLatencyFrames, 256);
+  const rejected = next.request({
+    op: "params", index: 0, params: { ir: "aaaaaaaaaaaaaaaaaaaaaaaa" },
+  }, null, false);
+  await next.request({ op: "params", index: 1, params: { vl: -7 } });
+  await rejected;
+  const retimed = { ...liveIr, lt: 256 };
+  const reordered = [{ ...trim, vl: -7 }, retimed];
+  await next.request({ op: "chain", pipeline: reordered });
+  const accepted = await observer.request({ op: "get" }, "state");
+  assert.equal(accepted.masterBypass, true);
+  assert.deepEqual(accepted.pipeline, reordered);
+  await next.request({ op: "bypass", on: false });
+  await next.request({ op: "params", index: 1, params: { ir: "" } });
+  assert.equal(JSON.parse(cli("--status")).dspLatencyFrames, 0);
   observer.socket.close();
   const disabled = once(next.socket, "close");
   cli("remote", "disable");

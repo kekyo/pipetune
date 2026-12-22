@@ -153,6 +153,11 @@ for (const [key, values] of [
     cases.push({type: 'SFZNotePlayerPlugin', parameters: {[key]: value}});
   }
 }
+for (const tu of [-1, 0, 1, 2, 3, 'invalid']) {
+  for (const tk of [-1, 0, 12, 23, 24, 'invalid']) {
+    cases.push({type: 'SoundFontPlayerPlugin', parameters: {tu, tk}});
+  }
+}
 for (const md of ['Encode Only', 'Encode + Artifacts', 'All', 'Artifacts + Decode',
   'Decode Only', 'invalid', null]) {
   cases.push({type: 'CassetteArtifactsPlugin', parameters: {md}});

@@ -54,7 +54,8 @@ not supported by this MVP.
 
 - Loads canonical and legacy EffeTune preset JSON from files whose extension is
   exactly `.effetune_preset`.
-- Builds all 117 kernels in the pinned EffeTune 2.19.0 native registry and supports routing through 16 planar channels.
+- Builds all 117 kernels in the pinned EffeTune 2.20.0 native registry and supports routing through 16 planar channels.
+  Effects with no channel selection process the sole channel in mono mode or the first two channels otherwise.
 - Applies Headphone EQ from the curves saved in a preset, Distortion Correction from a saved speaker measurement,
   and the 15Band PEQ master gain.
 - Presets containing Live Audio Send or Receive process local audio through the surrounding effects.
@@ -151,7 +152,7 @@ cd PipeTune
 git submodule update --init --recursive
 ```
 
-`deps/effetune` follows the official application tag v2.19.0.
+`deps/effetune` follows the official application tag v2.20.0.
 `deps/yyjson` is pinned to yyjson 0.12.0.
 `deps/cardio` supplies asynchronous native file operations.
 
