@@ -3,7 +3,8 @@
  * Under MIT.
  * https://github.com/kekyo/pipetune/
  */
-#include "dsp_pipeline_slot.h"
+#include "dsp_pipeline_edit.h"
+#include "preparation_dispatcher.h"
 #include "dsp_backend_loader.h"
 #include <pipetune/dsp_backend.h>
 #include <pipetune/dsp_pipeline.h>
@@ -583,6 +584,46 @@ static void testEventNoteHold(const std::filesystem::path &directory,
       "Event Note Hold must affect the audible release and same-key reattack");
 }
 
+static void testBankEdit(const pipetune::PipelineLoadContext &context) {
+  const auto root = context.effetuneDirectory;
+  std::ofstream(root / "quiet.sfz") << "<region> sample=stereo.wav key=83 amp_veltrack=0 volume=-12 loop_mode=loop_continuous";
+  std::ofstream(root / "sfz-references.json") <<
+      R"([{"id":"0123456789abcdef01234567","name":"First","root":")" << root.string() <<
+      R"(","path":")" << (root / "main.sfz").string() <<
+      R"("},{"id":"fedcba9876543210fedcba98","name":"Second","root":")" << root.string() <<
+      R"(","path":")" << (root / "quiet.sfz").string() << R"("}])";
+  const auto path = writePreset(root, "All", R"("dm":0,"wm":100,"pm":83,"pv":127)");
+  auto first = pipetune::loadDspPipeline(path, {48000, 2, 256}, context);
+  require(first.pipeline != nullptr, first.error);
+  auto slot = pipetune::DspPipelineSlot(std::move(first.pipeline));
+  auto recipe = *slot.recipe();
+  recipe.replace(recipe.find("0123456789abcdef01234567"), 24, "fedcba9876543210fedcba98");
+  std::ofstream(path) << recipe;
+  auto second = pipetune::loadDspPipeline(path, {48000, 2, 256}, context);
+  require(second.pipeline != nullptr, second.error);
+  auto before = std::array<float, 512>{};
+  require(slot.process(before, 2, 256, 0) == pipetune::ProcessStatus::ok, "start the first SFZ bank");
+  auto edit = pipetune::DspPipelineEdit(slot);
+  require(pipetune::runPreparation<bool>([&] {
+    return edit.prepare(std::make_shared<const std::string>(recipe), {}, {});
+  }) && edit.commit(slot, {}, {}), "switch registered SFZ banks without replacing the pipeline");
+  const auto files = slot.dependencyFiles();
+  require(std::ranges::find(files, root / "quiet.sfz") != files.end() &&
+          std::ranges::find(files, root / "main.sfz") == files.end(), "watch only the new bank");
+  auto energy = 0.0, difference = 0.0;
+  for (auto block = 0; block < 40; ++block) {
+    auto actual = std::array<float, 512>{}, expected = actual;
+    require(slot.process(actual, 2, 256, (block + 1) / 187.5) == pipetune::ProcessStatus::ok &&
+            second.pipeline->process(expected, 2, 256, block / 187.5) == pipetune::ProcessStatus::ok,
+            "render the new bank");
+    for (auto i = 0u; i < expected.size(); ++i) {
+      energy += expected[i] * expected[i];
+      difference += (actual[i] - expected[i]) * (actual[i] - expected[i]);
+    }
+  }
+  require(energy > 0.01 && difference < 1e-8, "a newly assigned preview note must match a fresh SFZ voice");
+}
+
 int main() {
   const auto directory = std::filesystem::temp_directory_path() / ("pipetune-sfz-runtime-" + std::to_string(getpid()));
   std::filesystem::create_directories(directory);
@@ -607,6 +648,7 @@ int main() {
         directory.string() << "\",\"path\":\"" << (directory / "main.sfz").string() << "\"}]";
     const auto context = pipetune::PipelineLoadContext{.measurementDirectory = {}, .effetuneDirectory = directory,
         .assetCache = {.directory = directory / "cache"}};
+    testBankEdit(context);
     const auto shiftContext = writeShiftInstrument(directory);
     const auto discovered = pipetune::discoverDspBackends();
     auto backends = std::vector{discovered.scalar.backend};

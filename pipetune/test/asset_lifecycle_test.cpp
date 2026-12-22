@@ -183,6 +183,113 @@ static bool testIrEditPreservesTail(const std::filesystem::path &directory) {
       !slot.presetEntries()[1].diagnostics.empty(), "clearing the IR must drop its watches and report unassignment");
 }
 
+static bool testFilterEdits(const std::filesystem::path &directory) {
+  const auto root = directory / "measurements";
+  std::filesystem::create_directories(root);
+  std::ofstream(root / "room.json") << R"({"id":"room","averageFrequencyResponse":[[20,0],[1000,6],[20000,0]]})";
+  for (const auto *ear : {"left", "right"}) {
+    std::ofstream(root / (std::string(ear) + ".json")) << R"({"id":")" << ear <<
+        R"(","outputChannels":["left","right"],"points":[{"pointId":0,"channels":[)"
+        R"({"channel":"left","irId":0,"ir":{"stored":true}},{"channel":"right","irId":1,"ir":{"stored":true}}]}],)"
+        R"("impulseResponses":[{"measurementId":")" << ear <<
+        R"(","pointId":0,"channel":"left","data":"AACAPwAAAAA=","sampleRate":48000,"trimStartSamples":0,)"
+        R"("onsetIndex":0,"outputTimeReference":"audio-context"},{"measurementId":")" << ear <<
+        R"(","pointId":1,"channel":"right","data":"AAAAPwAAAAA=","sampleRate":48000,"trimStartSamples":0,)"
+        R"("onsetIndex":0,"outputTimeReference":"audio-context"}]})";
+  }
+  for (const auto *name : {"first", "second"})
+    std::ofstream(root / (std::string(name) + ".json")) << R"({"id":")" << name <<
+        R"(","speakerModel":{"channels":[{"index":0}]}})";
+  const auto path = directory / "filter.effetune_preset";
+  const auto context = pipetune::PipelineLoadContext{root, directory};
+  struct Pair {
+    const char *name;
+    const char *common;
+    const char *before;
+    const char *after;
+    std::uint32_t channels = 2;
+  };
+  const auto cases = std::array{
+      Pair{"Room EQ", R"("ms":"room","lt":128,"pm":"lin","tp":8192)", R"("ca":50)", R"("ca":100)"},
+      Pair{"Headphone EQ", R"("tp":8192,"lt":0)", R"("ga2":0)", R"("ga2":6)"},
+      Pair{"Crosstalk Cancellation", R"("ll":"left::ch=left","lr":"right::ch=left","rl":"left::ch=right","rr":"right::ch=right","tp":1024,"lt":"128")",
+          R"("rg":10)", R"("rg":12)"},
+      Pair{"Distortion Correction", R"("fl":"Short")", R"("ms":"first")", R"("ms":"second")"},
+      Pair{"5Band FIR PEQ", R"("lt":"0","pm":"min","tp":8192,"f2":1000,"t2":"pk","e2":true)", R"("g2":0)", R"("g2":6)"},
+      Pair{"FIR Crossover", R"("lt":"0","bc":2,"pm":"min","tp":8192,"s1":-48)", R"("f1":400)", R"("f1":1200)", 4},
+      Pair{"Group Delay EQ", R"("lt":"0","tp":4096)", R"("d7":-1)", R"("d7":2)"},
+      Pair{"Group Delay PEQ", R"("lt":"0","tp":4096,"t0":"pk","f0":1000,"q0":1,"e0":true)", R"("d0":-1)", R"("d0":1)"},
+      Pair{"Bass Management", R"("ph":"Linear","tp":"8192","su":2,"ro":[1,3],"rt":[2])", R"("fc":[80])", R"("fc":[120])"}};
+  auto passed = true;
+  for (const auto &pair : cases) {
+    const auto write = [&](const char *parameters) {
+      std::ofstream(path) << R"([{"nm":")" << pair.name << R"(","ch":"All",)" << pair.common << ',' << parameters << "}]";
+    };
+    const auto options = pipetune::PipelineBuildOptions{48000, pair.channels, 256};
+    write(pair.before);
+    auto initial = pipetune::loadDspPipeline(path, options, context);
+    write(pair.after);
+    auto reference = pipetune::loadDspPipeline(path, options, context);
+    if (!initial.pipeline || !reference.pipeline || reference.pipeline->activePluginCount() != 1 ||
+        initial.pipeline->activePluginCount() != 1) {
+      std::cerr << pair.name << " fixture: " << initial.error << reference.error << '\n';
+      return false;
+    }
+    auto slot = pipetune::DspPipelineSlot(std::move(initial.pipeline));
+    if (std::string_view(pair.name) == "Room EQ") {
+      const auto free = [] { return pipetune::availableAssetMemoryBytes(pipetune::kDefaultAssetMemoryBytes); };
+      const auto available = free();
+      const auto active = slot.recipe();
+      {
+        const auto pressure = pipetune::AssetMemoryReservation(available - 1, pipetune::kDefaultAssetMemoryBytes);
+        auto refused = pipetune::DspPipelineEdit(slot);
+        if (!check(!pipetune::runPreparation<bool>([&] { return refused.prepare({}, path, {}); }),
+                   "an edit must share the running pipeline's memory limit")) return false;
+      }
+      {
+        auto pending = pipetune::DspPipelineEdit(slot);
+        if (!check(pipetune::runPreparation<bool>([&] { return pending.prepare({}, path, {}); }) && free() < available,
+                   "a prepared replacement must be charged alongside the resident filter")) return false;
+        auto source = cardio::cancellation_source{};
+        source.cancel();
+        try {
+          pending.commit(slot, {}, source.get_cancellation());
+          return check(false, "a canceled replacement must not reach the engine");
+        } catch (const cardio::canceled_exception &) {}
+      }
+      auto audio = std::array<float, 512>{};
+      if (!check(free() == available && slot.recipe() == active &&
+          slot.process(audio, 2, 256, 0) == pipetune::ProcessStatus::ok,
+          "rejected and canceled edits must release the candidate and keep playing")) return false;
+    }
+    auto edit = pipetune::DspPipelineEdit(slot);
+    if (!pipetune::runPreparation<bool>([&] { return edit.prepare({}, path, {}); }) ||
+        !edit.commit(slot, {}, {})) {
+      std::cerr << "expected in-place filter change for " << pair.name << '\n';
+      passed = false;
+      continue;
+    }
+    auto energy = 0.0, difference = 0.0;
+    for (auto block = 0; block < 192; ++block) {
+      auto actual = std::vector<float>(pair.channels * 256);
+      if (block == 128) actual[0] = 1;
+      auto expected = actual;
+      if (!check(slot.process(actual, pair.channels, 256, block / 187.5) == pipetune::ProcessStatus::ok &&
+                 reference.pipeline->process(expected, pair.channels, 256, block / 187.5) == pipetune::ProcessStatus::ok,
+                 "render edited and new filters")) return false;
+      for (auto i = 0u; i < actual.size(); ++i) {
+        energy += expected[i] * expected[i];
+        difference += (actual[i] - expected[i]) * (actual[i] - expected[i]);
+      }
+    }
+    if (!(energy > 0 && difference < 1e-8 && slot.activeLatencyFrames() == reference.pipeline->latencyFrames())) {
+      std::cerr << pair.name << " impulse mismatch: energy=" << energy << " error=" << difference << '\n';
+      passed = false;
+    }
+  }
+  return passed;
+}
+
 static bool testSharedPreparation(const std::filesystem::path &directory) {
   const auto preset = writeSharedIrPreset(directory);
   const auto context = pipetune::PipelineLoadContext{directory / "measurements", directory};
@@ -629,7 +736,7 @@ int main(int argc, char **argv) {
   const auto publication = testPublishedDiagnostics();
   const auto sharing = testSharedPreparation(directory) && testIrEditPreservesTail(directory / "edit");
   const auto sfzSharing = testSharedSfzPreparation(directory);
-  const auto reservations = testCombinedReservations();
+  const auto reservations = testCombinedReservations() && testFilterEdits(directory / "filters");
   auto asynchronous = true;
   auto *context = g_main_context_new();
   g_main_context_push_thread_default(context);

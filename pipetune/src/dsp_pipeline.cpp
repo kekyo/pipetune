@@ -112,6 +112,8 @@ struct ActiveNode {
 // with the instance whose native storage it protects, even after reordering.
 struct InstanceRecord {
   ActiveNode route{};
+  bool replaceable = false;
+  std::uint32_t filterDelay = 0;
   std::vector<float> parameters;
   pipetune_effetune_asset_info_v1 info{};
   std::vector<AssetFileSnapshot> snapshots;
@@ -161,6 +163,7 @@ struct DspPipelineEdit::Data {
   PipelineBuildOptions options;
   PipelineLoadContext context;
   std::vector<std::vector<AssetFileSnapshot>> snapshots;
+  std::vector<bool> replaceable;
   std::size_t index = SIZE_MAX;
   std::unique_ptr<DspPipeline::Impl> candidate;
   AssetMemoryReservation working;
@@ -177,7 +180,10 @@ DspPipelineEdit::DspPipelineEdit(const DspPipelineSlot &slot) {
   data_->backend = source.backend;
   data_->context = source.loadContext;
   data_->options = {source.sampleRate, source.maxChannels, source.maxFrames, source.inferChannels};
-  for (const auto &record : source.records) data_->snapshots.push_back(record.snapshots);
+  for (const auto &record : source.records) {
+    data_->snapshots.push_back(record.snapshots);
+    data_->replaceable.push_back(record.replaceable);
+  }
 }
 
 DspPipelineEdit::~DspPipelineEdit() = default;
@@ -1213,6 +1219,8 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
     record.snapshots.assign(sourceSnapshots.begin() + snapshotStart, sourceSnapshots.end());
     record.route = {0, inputBus, outputBus, channelSpec};
     if (generatedAssetDsp) {
+      record.replaceable = !definition->structured.present && (!bassManagement || bassConfig.linear);
+      record.filterDelay = generatedAsset.filterDelaySamples;
       record.parameters = packed.floats;
       record.info = assetInfo;
     }
@@ -1358,7 +1366,7 @@ cardio::promise<bool> DspPipelineEdit::prepare(std::shared_ptr<const std::string
         catch (const std::exception &) { changed = true; }
       }
       if (!changed) continue;
-      if (edit.index != SIZE_MAX || !yyjson_equals_str(yyjson_obj_get(newNode, "nm"), "IR Reverb"))
+      if (edit.index != SIZE_MAX || !edit.replaceable[index])
         co_return false;
       for (const auto *key : {"nm", "en", "ib", "ob", "ch"}) {
         auto *left = yyjson_obj_get(oldNode, key), *right = yyjson_obj_get(newNode, key);
@@ -1395,7 +1403,13 @@ bool DspPipelineEdit::commit(DspPipelineSlot &slot, DspOwner owner, cardio::canc
   auto &previous = live.records[edit.index];
   auto &replacement = next.records[edit.index];
   const auto instance = previous.route.instance;
-  if (!instance || previous.parameters != replacement.parameters ||
+  const auto &name = next.presetEntries[edit.index].name;
+  const auto *definition = findDspByDisplayName(name);
+  const auto changedParameters = previous.parameters != replacement.parameters;
+  if (!instance || !definition || !replacement.replaceable ||
+      (name == "SoundFont Note Player" && changedParameters) ||
+      previous.filterDelay != replacement.filterDelay ||
+      (previous.filterDelay && (!previous.info.byte_size != !replacement.info.byte_size)) ||
       previous.info.head_block != replacement.info.head_block ||
       std::max(1u, previous.info.rate_divider) != std::max(1u, replacement.info.rate_divider)) return false;
   auto files = std::vector<std::filesystem::path>{};
@@ -1418,7 +1432,16 @@ bool DspPipelineEdit::commit(DspPipelineSlot &slot, DspOwner owner, cardio::canc
   auto state = std::uint32_t{};
   cancellation.throw_if_cancellation_requested();
   if (!owner.run([&] {
+        // Bass Management and FIR kernels validate the bank against staged
+        // parameters. Keep both calls in the same owner turn and restore the
+        // old values if the bank cannot be published.
+        const auto stage = [&](const InstanceRecord &record) {
+          return api.instanceSetParams(live.engine, instance, record.parameters.data(),
+              record.parameters.size(), definition->hash, 0);
+        };
+        if (changedParameters && (status = stage(replacement)) != ET_OK) return;
         status = api.applyAsset(live.engine, change.get());
+        if (status != ET_OK && changedParameters) stage(previous);
         state = api.instanceAssetState(live.engine, instance, 0);
       }) || status != ET_OK) return false;
   // Some kernels finish work incrementally. Advance only the changed instance,
