@@ -221,6 +221,7 @@ add_library(
   src/ir_asset_loader.cpp
   src/sfz_asset_loader.cpp
   src/room_asset_loader.cpp
+  src/speaker_correction_asset.cpp
   src/measurement_store.cpp
   src/output_configuration.cpp
   src/output_configuration_json.cpp
@@ -712,12 +713,12 @@ if(BUILD_TESTING)
   set_tests_properties(pipetune_asset_preparation_contracts PROPERTIES
     WORKING_DIRECTORY "${PIPETUNE_ASSET_TEST_DIR}" TIMEOUT 300)
 
-  add_executable(pipetune_effetune_218_tests test/effetune_218_test.cpp)
-  target_include_directories(pipetune_effetune_218_tests PRIVATE src "${PIPETUNE_EFFETUNE_DIR}/dsp/include")
-  target_link_libraries(pipetune_effetune_218_tests PRIVATE pipetune_core)
-  target_compile_options(pipetune_effetune_218_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
-  add_dependencies(pipetune_effetune_218_tests pipetune_test_dsp_backend_copies)
-  add_test(NAME pipetune_effetune_218_tests COMMAND pipetune_effetune_218_tests
+  add_executable(pipetune_effetune_integration_tests test/effetune_integration_test.cpp)
+  target_include_directories(pipetune_effetune_integration_tests PRIVATE src "${PIPETUNE_EFFETUNE_DIR}/dsp/include")
+  target_link_libraries(pipetune_effetune_integration_tests PRIVATE pipetune_core)
+  target_compile_options(pipetune_effetune_integration_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_dependencies(pipetune_effetune_integration_tests pipetune_test_dsp_backend_copies)
+  add_test(NAME pipetune_effetune_integration_tests COMMAND pipetune_effetune_integration_tests
     ${CMAKE_CURRENT_SOURCE_DIR}/test/presets/effetune-2.13/adaptive-original.effetune_preset)
 
   add_executable(pipetune_adaptive_prediction_tests test/adaptive_prediction_test.cpp)
@@ -1072,6 +1073,15 @@ if(BUILD_TESTING)
         $<TARGET_FILE:pipetune_wireplumber_policy_fixture> $<TARGET_FILE:pipetune_device_presentation_fixture> "" ""
         $<TARGET_FILE_DIR:pipetune_presentation> ${PIPETUNE_PIPEWIRE_MODULE_DIR})
     set_tests_properties(pipetune_${scenario} PROPERTIES TIMEOUT 45)
+  endforeach()
+  foreach(scenario product-virtual-one-output product-virtual-reconnect product-virtual-sole-reconnect
+                   product-virtual-crash product-virtual-cli product-direct-virtual)
+    add_test(NAME pipetune_${scenario}
+      COMMAND ${PIPETUNE_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/multi-device-output.mjs
+        ${PIPETUNE_PIPEWIRE_EXECUTABLE} ${PIPETUNE_WIREPLUMBER_EXECUTABLE}
+        $<TARGET_FILE:pipetune_product_output_tests> ${scenario}
+        "" "" "" $<TARGET_FILE:pipetune>)
+    set_tests_properties(pipetune_${scenario} PROPERTIES TIMEOUT 60)
   endforeach()
   # This case includes two reconnect restorations and mapped PCM.
   set_tests_properties(pipetune_product-output-change pipetune_product-output-change-route-policy PROPERTIES TIMEOUT 90)

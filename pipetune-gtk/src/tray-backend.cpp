@@ -375,8 +375,12 @@ loadTrayIconPixmaps(TrayIconColorMode colorMode) {
   return pixmaps;
 }
 
+static bool needsAttention(TrayIconState state) {
+  return state != TrayIconState::active;
+}
+
 static const char *statusNotifierStatus(TrayIconState state) {
-  return state == TrayIconState::active ? "Active" : "NeedsAttention";
+  return needsAttention(state) ? "NeedsAttention" : "Active";
 }
 
 static GVariant *buildMenuItemProperties(const char *label) {
@@ -646,14 +650,14 @@ static GVariant *statusNotifierProperty(
     return g_variant_new_string(implementation->tooltip.c_str());
   }
   if (std::strcmp(propertyName, "AttentionIconName") == 0) {
-    if (implementation->iconState == TrayIconState::active) {
+    if (!needsAttention(implementation->iconState)) {
       return g_variant_new_string("");
     }
     const auto name = trayIconName(implementation->colorMode);
     return g_variant_new_string(std::string(name).c_str());
   }
   if (std::strcmp(propertyName, "AttentionIconPixmap") == 0) {
-    if (implementation->iconState == TrayIconState::active) {
+    if (!needsAttention(implementation->iconState)) {
       return buildTrayIconPixmapVariant({});
     }
     return buildTrayIconPixmapVariant(
@@ -790,18 +794,22 @@ static bool xembedTrayHostAvailable() {
 
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 static void updateStatusIcon(
-    TrayBackendImplementation *implementation) {
+    TrayBackendImplementation *implementation, bool colorChanged,
+    bool tooltipChanged) {
   if (implementation->statusIcon == nullptr) {
     return;
   }
-  auto *pixbuf =
-      loadPipeTuneIconPixbuf(24, implementation->colorMode);
-  if (pixbuf != nullptr) {
-    gtk_status_icon_set_from_pixbuf(implementation->statusIcon, pixbuf);
-    g_object_unref(pixbuf);
+  if (colorChanged) {
+    auto *pixbuf = loadPipeTuneIconPixbuf(24, implementation->colorMode);
+    if (pixbuf != nullptr) {
+      gtk_status_icon_set_from_pixbuf(implementation->statusIcon, pixbuf);
+      g_object_unref(pixbuf);
+    }
   }
-  gtk_status_icon_set_tooltip_text(implementation->statusIcon,
-                                   implementation->tooltip.c_str());
+  if (tooltipChanged) {
+    gtk_status_icon_set_tooltip_text(implementation->statusIcon,
+                                     implementation->tooltip.c_str());
+  }
 }
 
 static void onStatusIconActivate(GtkStatusIcon *, gpointer userData) {
@@ -1177,17 +1185,11 @@ TrayBackendState *createTrayBackend(TrayBackendOptions options) {
   return state;
 }
 
-static void emitStatusNotifierSignal(
-    TrayBackendImplementation *implementation, const char *signal,
-    GVariant *parameters) {
-  if (implementation->connection == nullptr ||
-      implementation->kind != TrayBackendKind::statusNotifierItem ||
-      implementation->itemRegistrationId == 0) {
-    return;
-  }
+static void emitStatusNotifierSignal(GDBusConnection *connection,
+                                     const char *signal, GVariant *parameters) {
   auto *error = static_cast<GError *>(nullptr);
   g_dbus_connection_emit_signal(
-      implementation->connection, nullptr, kStatusNotifierItemPath,
+      connection, nullptr, kStatusNotifierItemPath,
       kStatusNotifierItemInterface, signal, parameters, &error);
   if (error != nullptr) {
     g_error_free(error);
@@ -1201,16 +1203,33 @@ void updateTrayBackend(TrayBackendState *state, TrayIconState iconState,
     return;
   }
   auto &implementation = *state->implementation;
+  const auto colorChanged = implementation.colorMode != colorMode;
+  const auto tooltipChanged = implementation.tooltip != tooltip;
+  if (implementation.iconState == iconState && !colorChanged && !tooltipChanged) {
+    return;
+  }
+  const auto attention = needsAttention(iconState);
+  const auto statusChanged = needsAttention(implementation.iconState) != attention;
   implementation.iconState = iconState;
   implementation.colorMode = colorMode;
   implementation.tooltip = tooltip;
-  updateStatusIcon(&implementation);
-  emitStatusNotifierSignal(&implementation, "NewIcon", nullptr);
-  emitStatusNotifierSignal(&implementation, "NewAttentionIcon", nullptr);
-  emitStatusNotifierSignal(
-      &implementation, "NewStatus",
-      g_variant_new("(s)", statusNotifierStatus(iconState)));
-  emitStatusNotifierSignal(&implementation, "NewTitle", nullptr);
+  updateStatusIcon(&implementation, colorChanged, tooltipChanged);
+
+  if (implementation.kind != TrayBackendKind::statusNotifierItem ||
+      implementation.itemRegistrationId == 0) {
+    return;
+  }
+  // Both icon descriptions expose the tooltip, even when the attention icon is empty.
+  if (colorChanged || tooltipChanged) {
+    emitStatusNotifierSignal(implementation.connection, "NewIcon", nullptr);
+  }
+  if (statusChanged || (attention && colorChanged) || tooltipChanged) {
+    emitStatusNotifierSignal(implementation.connection, "NewAttentionIcon", nullptr);
+  }
+  if (statusChanged) {
+    emitStatusNotifierSignal(implementation.connection, "NewStatus",
+                             g_variant_new("(s)", statusNotifierStatus(iconState)));
+  }
 }
 
 void destroyTrayBackend(TrayBackendState *state) {
