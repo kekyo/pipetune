@@ -824,6 +824,9 @@ msgstr "Chemin de configuration de démarrage indisponible"
 msgid "State"
 msgstr "État"
 
+msgid "Status"
+msgstr "État"
+
 msgid "Suggest"
 msgstr "Suggérer"
 

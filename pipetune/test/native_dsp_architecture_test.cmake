@@ -137,12 +137,26 @@ assert_target_uses_engine_mxcsr_option(
 assert_tube_test_uses_source_sse2(
   "${fixture_build}"
   "effetune-dsp/CMakeFiles/effetune_dsp_tube_simulator_tests.dir")
+
+# All CPU variants must ship the same production DSP as the native library.
+file(READ "${fixture_build}/effetune-dsp/CMakeFiles/effetune_dsp_core.dir/link.txt" native_link)
+string(REGEX MATCHALL "(core|plugins)/[^ ]+[.]cpp[.]o" native_objects "${native_link}")
 foreach(
   target_name
   IN ITEMS
     pipetune_effetune_dsp_scalar_shared
     pipetune_effetune_dsp_simd_shared
     pipetune_effetune_dsp_x86_64_v3_shared)
+  file(READ "${fixture_build}/CMakeFiles/${target_name}.dir/link.txt" backend_link)
+  foreach(object IN LISTS native_objects)
+    string(FIND "${backend_link}" "/dsp/${object}" position)
+    if(position EQUAL -1)
+      message(FATAL_ERROR "${target_name} is missing EffeTune's native ${object}")
+    endif()
+  endforeach()
+  if(backend_link MATCHES "/dsp/test/")
+    message(FATAL_ERROR "${target_name} includes EffeTune test code")
+  endif()
   assert_target_scopes_tube_psabi_option(
     "${fixture_build}"
     "CMakeFiles/${target_name}.dir"

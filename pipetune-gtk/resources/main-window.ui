@@ -134,29 +134,72 @@
                   </packing>
                 </child>
                 <child>
-                  <object class="GtkScrolledWindow" id="statusScrolledWindow">
-                    <property name="hscrollbar-policy">never</property>
-                    <property name="vscrollbar-policy">automatic</property>
+                  <object class="GtkBox" id="outputMonitor">
+                    <property name="orientation">vertical</property>
+                    <property name="homogeneous">True</property>
                     <property name="vexpand">True</property>
-                    <property name="shadow-type">none</property>
+                    <property name="spacing">6</property>
+                    <property name="margin-start">14</property>
+                    <property name="margin-end">14</property>
+                    <property name="margin-top">6</property>
+                    <property name="margin-bottom">6</property>
                     <child>
-                      <object class="GtkListBox" id="statusList">
-                        <property name="selection-mode">none</property>
-                        <style>
-                          <class name="status-list"/>
-                        </style>
+                      <object class="GtkBox" id="outputLevelSection">
+                        <property name="orientation">vertical</property>
+                        <property name="spacing">2</property>
+                        <child>
+                          <object class="GtkLabel">
+                            <property name="label" translatable="yes">DSP output levels (dBFS)</property>
+                            <property name="tooltip-text" translatable="yes">Peak levels before device volume.</property>
+                            <property name="xalign">0</property>
+                            <property name="ellipsize">end</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkOverlay">
+                            <property name="vexpand">True</property>
+                            <property name="height-request">52</property>
+                            <child type="overlay">
+                              <object class="GtkBox" id="outputLevelMeters">
+                                <property name="homogeneous">True</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkBox" id="mixedOutputSection">
+                        <property name="orientation">vertical</property>
+                        <property name="spacing">2</property>
+                        <property name="no-show-all">True</property>
+                        <child>
+                          <object class="GtkLabel">
+                            <property name="label" translatable="yes">Mixed output levels (dBFS)</property>
+                            <property name="tooltip-text" translatable="yes">Levels after combining Processed and Direct, before device volume.</property>
+                            <property name="xalign">0</property>
+                            <property name="ellipsize">end</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkOverlay">
+                            <property name="vexpand">True</property>
+                            <property name="height-request">52</property>
+                            <child type="overlay">
+                              <object class="GtkBox" id="mixedOutputMeters">
+                                <property name="homogeneous">True</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
                       </object>
                     </child>
                   </object>
-                  <packing>
-                    <property name="expand">True</property>
-                    <property name="fill">True</property>
-                  </packing>
                 </child>
               </object>
               <packing>
                 <property name="resize">False</property>
-                <property name="shrink">True</property>
+                <property name="shrink">False</property>
               </packing>
             </child>
             <child>
@@ -188,6 +231,28 @@
                     <property name="transition-duration">160</property>
                     <property name="homogeneous">True</property>
                     <property name="vexpand">True</property>
+                    <child>
+                      <object class="GtkScrolledWindow" id="statusScrolledWindow">
+                        <property name="visible">True</property>
+                        <property name="hscrollbar-policy">never</property>
+                        <property name="vscrollbar-policy">automatic</property>
+                        <property name="vexpand">True</property>
+                        <property name="shadow-type">none</property>
+                        <child>
+                          <object class="GtkBox" id="statusList">
+                            <property name="orientation">vertical</property>
+                            <property name="spacing">6</property>
+                            <property name="margin-start">14</property>
+                            <property name="margin-end">14</property>
+                            <property name="margin-bottom">14</property>
+                          </object>
+                        </child>
+                      </object>
+                      <packing>
+                        <property name="name">status</property>
+                        <property name="title" translatable="yes">Status</property>
+                      </packing>
+                    </child>
                     <child>
                       <object class="GtkScrolledWindow">
                         <property name="hscrollbar-policy">never</property>
@@ -650,69 +715,6 @@
                             <property name="margin">14</property>
                             <child>
                               <object class="GtkLabel">
-                                <property name="label" translatable="yes">DSP output levels (dBFS)</property>
-                                <property name="xalign">0</property>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkScrolledWindow">
-                                <property name="hscrollbar-policy">automatic</property>
-                                <property name="vscrollbar-policy">never</property>
-                                <property name="propagate-natural-height">True</property>
-                                <child>
-                                  <object class="GtkBox" id="outputLevelMeters">
-                                    <property name="spacing">8</property>
-                                    <property name="margin-bottom">4</property>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkLabel">
-                                <property name="label" translatable="yes">Peak levels before device volume.</property>
-                                <property name="xalign">0</property>
-                                <property name="wrap">True</property>
-                                <property name="max-width-chars">45</property>
-                                <style><class name="device-name"/></style>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkBox" id="mixedOutputSection">
-                                <property name="orientation">vertical</property>
-                                <property name="spacing">8</property>
-                                <property name="no-show-all">True</property>
-                                <child>
-                                  <object class="GtkLabel">
-                                    <property name="label" translatable="yes">Mixed output levels (dBFS)</property>
-                                    <property name="xalign">0</property>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkScrolledWindow">
-                                    <property name="hscrollbar-policy">automatic</property>
-                                    <property name="vscrollbar-policy">never</property>
-                                    <property name="propagate-natural-height">True</property>
-                                    <child>
-                                      <object class="GtkBox" id="mixedOutputMeters">
-                                        <property name="spacing">8</property>
-                                        <property name="margin-bottom">4</property>
-                                      </object>
-                                    </child>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkLabel">
-                                    <property name="label" translatable="yes">Levels after combining Processed and Direct, before device volume.</property>
-                                    <property name="xalign">0</property>
-                                    <property name="wrap">True</property>
-                                    <property name="max-width-chars">45</property>
-                                    <style><class name="device-name"/></style>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkLabel">
                                 <property name="label" translatable="yes">Output mode</property>
                                 <property name="xalign">0</property>
                               </object>
@@ -736,6 +738,7 @@
                               <object class="GtkScrolledWindow" id="outputSummaryScroll">
                                 <property name="hscrollbar-policy">never</property>
                                 <property name="min-content-height">145</property>
+                                <property name="vexpand">True</property>
                                 <property name="shadow-type">in</property>
                                 <child>
                                   <object class="GtkTreeView" id="outputSummaryView">
@@ -1106,6 +1109,7 @@
                                           <object class="GtkLabel">
                                             <property name="label" translatable="yes">Restore defaults</property>
                                             <property name="xalign">0</property>
+                                            <property name="wrap">True</property>
                                           </object>
                                         </child>
                                         <child>
@@ -1252,7 +1256,7 @@
             <child>
               <object class="GtkBox" id="logDrawer">
                 <property name="orientation">vertical</property>
-                <property name="height-request">190</property>
+                <property name="height-request">120</property>
                 <child>
                   <object class="GtkBox">
                     <property name="orientation">horizontal</property>

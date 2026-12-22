@@ -16,35 +16,40 @@ constexpr auto kStatusLevelMinimumWidth = 150;
 constexpr auto kStatusLevelMaximumWidth = 280;
 constexpr auto kStatusLevelHueCount = std::size_t{11};
 
-struct StatusLevelWidthBin {
+struct StatusWidthBin {
   GtkBin parent;
+  int minimum;
+  int natural;
 };
 
-struct StatusLevelWidthBinClass {
+struct StatusWidthBinClass {
   GtkBinClass parentClass;
 };
 
-G_DEFINE_TYPE(StatusLevelWidthBin, status_level_width_bin, GTK_TYPE_BIN)
+G_DEFINE_TYPE(StatusWidthBin, status_width_bin, GTK_TYPE_BIN)
 
-static void statusLevelWidthBinPreferredWidth(GtkWidget *,
-                                              gint *minimumWidth,
-                                              gint *naturalWidth) {
-  *minimumWidth = kStatusLevelMinimumWidth;
-  *naturalWidth = kStatusLevelMaximumWidth;
+static void statusWidthBinPreferredWidth(GtkWidget *widget,
+                                         gint *minimumWidth,
+                                         gint *naturalWidth) {
+  const auto *bin = reinterpret_cast<StatusWidthBin *>(widget);
+  *minimumWidth = bin->minimum;
+  *naturalWidth = bin->natural;
 }
 
-static void status_level_width_bin_class_init(
-    StatusLevelWidthBinClass *widgetClass) {
+static void status_width_bin_class_init(StatusWidthBinClass *widgetClass) {
   auto *gtkWidgetClass = GTK_WIDGET_CLASS(widgetClass);
   gtkWidgetClass->get_preferred_width =
-      statusLevelWidthBinPreferredWidth;
+      statusWidthBinPreferredWidth;
 }
 
-static void status_level_width_bin_init(StatusLevelWidthBin *) {}
+static void status_width_bin_init(StatusWidthBin *) {}
 
-static GtkWidget *createStatusLevelWidthBin() {
-  return GTK_WIDGET(
-      g_object_new(status_level_width_bin_get_type(), nullptr));
+GtkWidget *createStatusWidthBin(int minimumWidth, int naturalWidth) {
+  auto *bin = static_cast<StatusWidthBin *>(
+      g_object_new(status_width_bin_get_type(), nullptr));
+  bin->minimum = minimumWidth;
+  bin->natural = naturalWidth;
+  return GTK_WIDGET(bin);
 }
 
 static void addStyleClass(GtkWidget *widget, const char *name) {
@@ -76,7 +81,7 @@ StatusLevelMeterWidgets createStatusLevelMeter() {
   auto *root = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_set_hexpand(root, TRUE);
 
-  auto *widthBin = createStatusLevelWidthBin();
+  auto *widthBin = createStatusWidthBin(kStatusLevelMinimumWidth, kStatusLevelMaximumWidth);
   auto *overlay = gtk_overlay_new();
   auto *levelBar = gtk_level_bar_new();
   gtk_orientable_set_orientation(GTK_ORIENTABLE(levelBar),

@@ -187,9 +187,6 @@ pipetune_configure_effetune_tube_source(
   "${PIPETUNE_EFFETUNE_DIR}/dsp/plugins/saturation/tube_simulator/kernel.cpp"
   "${PIPETUNE_NATIVE_PROCESSOR}"
   TARGET_DIRECTORY effetune_dsp_core)
-pipetune_configure_effetune_tube_source(
-  "${PIPETUNE_EFFETUNE_DIR}/dsp/plugins/saturation/tube_simulator/kernel.cpp"
-  "${PIPETUNE_NATIVE_PROCESSOR}")
 if(TARGET effetune_dsp_tube_simulator_tests)
   pipetune_configure_effetune_tube_test_source(
     "${PIPETUNE_EFFETUNE_DIR}/dsp/plugins/saturation/tube_simulator/native_test.cpp"
@@ -478,7 +475,9 @@ if(BUILD_TESTING)
     pipetune_dsp_backend_tests PRIVATE pipetune_core)
   add_dependencies(
     pipetune_dsp_backend_tests
-    ${PIPETUNE_DSP_BACKEND_TARGETS})
+    pipetune_test_dsp_backend_copies
+    pipetune_dsp_backend_wrong_abi_fixture
+    pipetune_dsp_backend_missing_symbol_fixture)
   if(MSVC)
     target_compile_options(pipetune_dsp_backend_tests PRIVATE /W4 /WX)
   else()
@@ -657,7 +656,7 @@ if(BUILD_TESTING)
   add_test(NAME pipetune_asset_source_tests COMMAND pipetune_asset_source_tests)
   set_tests_properties(pipetune_asset_source_tests PROPERTIES ENVIRONMENT "G_DEBUG=fatal-criticals")
   set_tests_properties(pipetune_asset_cache_tests PROPERTIES ENVIRONMENT "G_DEBUG=fatal-criticals")
-  target_link_libraries(pipetune_asset_lifecycle_tests PRIVATE pipetune_core pipetune_control)
+  target_link_libraries(pipetune_asset_lifecycle_tests PRIVATE pipetune_pipewire pipetune_core pipetune_control)
   target_include_directories(pipetune_asset_lifecycle_tests PRIVATE src "${PIPETUNE_EFFETUNE_DIR}/dsp/include")
   target_compile_options(pipetune_asset_lifecycle_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_dependencies(pipetune_asset_lifecycle_tests ${PIPETUNE_DSP_BACKEND_TARGETS})

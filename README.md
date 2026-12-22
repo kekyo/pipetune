@@ -30,7 +30,7 @@ you can then immediately apply them in PipeTune to apply effects to all Linux so
 - You can load EffeTune preset files to apply a DSP pipeline to the audio output of the entire Linux system.
 - Loads standard and legacy EffeTune preset files with the `.effetune_preset` extension
   and applies the DSP pipeline to desktop audio.
-- Uses the EffeTune 2.19.0 DSP engine, including the master gain saved by 15Band PEQ.
+- Uses the native EffeTune 2.20.0 DSP engine, including the master gain saved by 15Band PEQ.
 - Headphone EQ corrects headphone frequency response using the measurement and target curves saved in the preset.
 - Distortion Correction applies the speaker distortion correction measured in EffeTune to each selected channel.
 - Presets containing Live Audio Send or Receive apply the effects on either side of the markers to local PipeWire audio.
@@ -42,8 +42,7 @@ you can then immediately apply them in PipeTune to apply effects to all Linux so
   selection.
 - SoundFont Note Player uses the `Classic` or `Event` note detection mode saved in EffeTune.
 - Automatically negotiates the sampling rate with the PipeWire graph, or computes the DSP at specified rates of 44.1, 48, 96, 192, or 384 kHz.
-- The DSP performs computations entirely in native code.
-  You can choose between Scalar (for compatibility), automatic SIMD selection, or CPU-verified implementations for specific instruction sets.
+- You can choose Scalar for compatibility, select SIMD automatically, or pin an instruction set supported by your CPU.
 - Automatically suspends DSP work after a selectable period of silent input while allowing effect tails to finish first.
 - A GTK application that resides in the system tray allows you to manage various DSP states and settings.
 - Operation is also possible via CLI commands.
@@ -146,11 +145,16 @@ The desktop controls each physical device's volume and mute. PipeTune does not f
 
 ## PipeTune settings window
 
-The PipeTune settings window always displays PipeTune's status, divided into
-sections, on the left, while the Processing, Sampling Frequency, DSP, Output,
-and Advanced settings are shown on the right.
+The settings window opens on the `Status` tab. The left pane shows the
+connection state, DSP load, and per-channel output levels on every tab.
 
 ![PipeTune UI Window](./images/pipetune-ui-window.png)
+
+The `Status` tab has six sections. `System` and `Live Configuration` start
+expanded. Click any heading to expand or collapse that section. For example,
+open `Saved Configuration` to compare it with the live settings. Each heading
+shows the number of items with warnings or errors even when collapsed.
+PipeTune remembers which sections are open until the settings app exits.
 
 Processing and rate settings take effect immediately in the running daemon.
 Device configuration changes are edited together in a separate dialog and
@@ -159,9 +163,8 @@ button confirms and saves the current state. The `Cancel` button, Escape, or
 the title-bar close button restores the previous live state before hiding the
 window.
 
-The status pane on the left displays DSP utilization as a bar. The `Action Log`
-drawer at the bottom lets you review the history of connections, previews,
-saves, and failures.
+The `Action Log` drawer at the bottom lets you review the history of
+connections, previews, saves, and failures.
 
 Use the `Enable DSP processing` switch under `Processing` to easily turn DSP
 processing on or off (bypass mode).
@@ -286,13 +289,16 @@ pipetune bypass
 
 ## Output panel
 
-The `Output` page of the settings window shows per-channel audio levels and
-lets you change the output mode. In multiple mode, it also shows the channel
-assignments for each device.
+Use the `Output` tab to change the output mode. In multiple mode, it also
+shows the channel assignments for each device.
 
 ![PipeTune output panel](./images/pipetune-output.png)
 
 ### Level meters
+
+The meters sit below the DSP load bar in the left pane. Matching channel
+numbers line up vertically. When space is tight, hover over a bar to see
+its numeric value.
 
 The upper `DSP output levels` meters show each channel's peak after preset
 processing. These values are measured before the original routing's shared
@@ -300,14 +306,16 @@ volume or the virtual output routing's physical device volume. You can check
 DSP output even when the OS is muted. Direct input is
 not included in these meters.
 
-Multiple mode adds `Mixed output levels` below them. These show the combined
+In multiple mode, `Mixed output levels` appear below the DSP meters as soon
+as measurements arrive. These show the combined
 Processed and Direct signals. In the original routing, they measure after the
 shared volume and mute; in virtual output routing, they measure before physical
 device volume and mute. Use these meters to check the signal when only Direct
 is playing.
 
 Levels are measured in dBFS, where 0 is the maximum digital audio amplitude.
-Bars cover −60 through 0 dBFS; values outside that range still appear numerically.
+Bars cover −60 through 0 dBFS. The numeric readouts and tooltips also show
+values outside that range.
 
 | Display | Meaning |
 | :--- | :--- |
@@ -523,7 +531,7 @@ it connects.
 If the requested value cannot be applied, PipeTune remains connected and
 continues DSP processing at the graph rate that was actually negotiated. An
 unsuccessful `Force` request appears under `Errors` → `Sampling frequency` in
-the status pane.
+the `Status` tab.
 
 The same information and controls are available from the CLI:
 
@@ -601,7 +609,7 @@ processed immediately. Effects that generate sound from otherwise silent
 input, such as vinyl-noise simulations, are also stopped after the selected
 interval when this option is enabled.
 
-The status pane keeps the preset processing mode unchanged and reports DSP
+The `Status` tab keeps the preset processing mode unchanged and reports DSP
 activity separately. While the silent interval is being processed it shows
 `Draining`; after DSP work stops, the Load display shows `Suspended` instead
 of a percentage.
@@ -751,6 +759,11 @@ See [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html).
 
 ## History
 
+- 2.20.0
+  - Updated the DSP engine to EffeTune 2.20.0. Effects with no [channel selection](./docs/en/details.md#effect-channels) now process the first two channels, or the only channel in mono mode.
+  - During [remote DSP editing](#editing-dsp-from-another-device-experimental), PipeTune can now preserve echoes and reverb tails in unchanged effects when you reorder the chain or replace a single impulse response, filter, or SFZ instrument.
+  - The [settings window](#pipetune-settings-window) now opens on the `Status` tab. You can expand sections independently to compare live and saved settings. Even when collapsed, each section shows how many items have warnings or errors.
+  - The [output level meters](#level-meters) now stay visible below the DSP load bar on every tab. In multiple mode, the DSP and mixed levels for each channel line up vertically.
 - 2.19.0
   - Added [virtual output routing](#using-a-virtual-output) with `pipetune setup --virtual-output`. You can select `PipeTune Processed Audio` in the desktop sound settings and choose your speakers or USB DAC in PipeTune. The desktop still controls each device's volume and mute.
   - Updated the DSP engine to EffeTune 2.19.0. PipeTune now applies the master gain saved in 15Band PEQ presets.

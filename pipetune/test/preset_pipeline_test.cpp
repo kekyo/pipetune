@@ -181,6 +181,23 @@ static bool testPresetEntries(const std::filesystem::path &directory) {
                "an unloaded bypass pipeline must have no entries");
 }
 
+static bool testDefaultChannelSelection(const std::filesystem::path &directory) {
+  const auto path = writePreset(directory, "default-channels.effetune_preset",
+      R"({"pipeline":[{"name":"Polarity Inversion"},{"name":"Volume","channel":null,"parameters":{"vl":-6}}]})");
+  const auto gain = std::pow(10.0F, -6.0F / 20.0F);
+  for (const auto channels : {1u, 2u, 3u}) {
+    const auto loaded = pipetune::loadDspPipeline(path, {48000, channels, 64});
+    if (!check(loaded.pipeline != nullptr, loaded.error)) return false;
+    auto pcm = std::vector<float>(channels, 0.5F);
+    if (!check(loaded.pipeline->process(pcm, channels, 1, 0) == pipetune::ProcessStatus::ok,
+               "default channel selection must process the prepared layout")) return false;
+    for (auto ch = 0u; ch < channels; ++ch)
+      if (!check(approximately(pcm[ch], ch < 2 ? -0.5F * gain : 0.5F),
+                 "omitted and null channels must process mono or the first stereo pair")) return false;
+  }
+  return true;
+}
+
 static bool testLegacyPreset(const std::filesystem::path &directory) {
   const auto path = writePreset(
       directory, "legacy.effetune_preset",
@@ -1505,7 +1522,7 @@ int main() {
   const auto passed = memory && midi && testLiveAudioMarkers(directory) && effects212 && analog && testPresetEntries(directory) && attack && bass && bassWidth && visualizers &&
       testFirCrossoverRouting(directory) && testFirCrossoverBands(directory) &&
       testEffeTune210Pipeline(directory) && testSpatialMapper(directory) && testTvAudioSimulator(directory) &&
-      testBypassPipeline() && testCanonicalPreset(directory) &&
+      testBypassPipeline() && testCanonicalPreset(directory) && testDefaultChannelSelection(directory) &&
       testLegacyPreset(directory) && testEffeTune26Pipeline(directory) &&
       testGeneratedAssetDsp(directory) &&
       testTubeSimulator25Models(directory) &&

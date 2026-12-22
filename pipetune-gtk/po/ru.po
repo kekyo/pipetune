@@ -825,6 +825,9 @@ msgstr "Путь начальной конфигурации недоступе�
 msgid "State"
 msgstr "Состояние"
 
+msgid "Status"
+msgstr "Состояние"
+
 msgid "Suggest"
 msgstr "Предлагать"
 

@@ -65,7 +65,7 @@ it('pairs a remote editor with the running PipeTune daemon from the Japanese dia
     };
     const tab = await (
       await widget('settingsSwitcher', 'container')
-    ).childAt(4);
+    ).childAt(5);
     if (
       tab?.kind !== 'radio' &&
       tab?.kind !== 'toggleButton' &&
@@ -136,7 +136,7 @@ it('pairs a remote editor with the running PipeTune daemon from the Japanese dia
     expect(compact.height).toBe(560);
     const lastTab = await (
       await widget('settingsSwitcher', 'container')
-    ).childAt(5);
+    ).childAt(6);
     const compactBounds = await window.bounds();
     await writeFile(
       'test-results/remote-control-compact.png',

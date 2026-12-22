@@ -61,7 +61,7 @@ struct MainWindowUi {
   GtkWidget *connectionSummaryLabel = nullptr;
   /** DSP Load meter host aligned below the connection labels. */
   GtkWidget *statusLoadMeterBox = nullptr;
-  /** Dynamic, always-expanded status section list. */
+  /** Independently expandable groups on the Status page. */
   GtkWidget *statusList = nullptr;
   /** Enables preset processing or selects bypass. */
   GtkWidget *processingEnabledSwitch = nullptr;
@@ -211,7 +211,7 @@ struct MainWindowViewState {
 
 /**
  * Displays current output peaks, keeping unconfirmed drafts out of the meters.
- * @param ui Output page and retained meter widgets.
+ * @param ui Main window with the persistent meter widgets.
  * @param configuration Confirmed live configuration used for channel labels.
  * @param peaks Linear peaks in actual logical output order; empty if unavailable.
  * @param connected Whether measurements belong to the current daemon connection.
@@ -222,7 +222,7 @@ void renderOutputLevels(MainWindowUi &ui,
 
 /**
  * Displays peaks after Processed and Direct are combined.
- * @param ui Output page and retained meter widgets.
+ * @param ui Main window with the persistent meter widgets.
  * @param configuration Confirmed live configuration used for channel labels.
  * @param peaks Linear peaks in combined output order; empty hides the section.
  * @param connected Whether measurements belong to the current daemon connection.

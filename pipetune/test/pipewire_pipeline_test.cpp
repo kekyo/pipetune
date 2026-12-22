@@ -311,6 +311,12 @@ static bool testIrReload(const std::filesystem::path &socketPath,
     return status.configurationError.empty() && status.configurationRevision > restored->configurationRevision &&
         status.dspLatencyFrames == 128;
   }).has_value(), "IR registry restoration did not recover automatically");
+  auto longer = preset;
+  longer.replace(longer.rfind("128"), 3, "256");
+  if (!replacePresetContents(path, longer) || !check(waitForStatus(socketPath, [&](const auto &status) {
+        return status.activePreset == path.string() && status.configurationError.empty() &&
+               status.dspLatencyFrames == 256;
+      }).has_value(), "live IR latency must reach the status endpoint after compensation")) return false;
   const auto previous = pipetune::exchangeControlMessage(socketPath, pipetune::makeLoadPresetControlRequest(presetPath));
   return recovered && check(previous.error.empty() && pipetune::parseControlResponse(previous.response).success,
                             "cannot restore the preceding preset after IR recovery");
