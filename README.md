@@ -30,7 +30,12 @@ you can then immediately apply them in PipeTune to apply effects to all Linux so
 - You can load EffeTune preset files to apply a DSP pipeline to the audio output of the entire Linux system.
 - Loads standard and legacy EffeTune preset files with the `.effetune_preset` extension
   and applies the DSP pipeline to desktop audio.
-- Uses the native EffeTune 2.22.0 DSP engine.
+- Uses the native EffeTune 2.23.0 DSP engine.
+- [Mode Swap](docs/en/details.md#mode-swap) switches between major and minor. [Swing](docs/en/details.md#swing) shifts notes between beats.
+  At 48 kHz, they add about 235 ms and 280 ms of latency respectively.
+- [Room Tuning Reverb](docs/en/details.md#room-tuning-reverb) reproduces the sound of a room designed in EffeTune.
+  The playback PC needs both the preset and the room's impulse response (IR).
+- [Speaker Virtualizer](docs/en/details.md#speaker-virtualizer) reproduces a stereo speaker pair over headphones using the included measurements.
 - [FIR Crossover](docs/en/details.md#fir-crossover) supports filters as short as 512 taps.
   Shorter filters reduce latency in linear phase mode.
 - Adjusting only the crossover frequencies in [Channel Divider](docs/en/details.md#channel-divider)
@@ -641,7 +646,11 @@ Gain, EQ and master bypass affect both desktop audio and network playback. The p
 
 To start the same listener from the command line, run `pipetune remote enable 192.168.1.20`, substituting the IPv4 address of the playback PC.
 
-Use `pipetune remote link` to show the link again. `pipetune remote rotate` disconnects paired devices and issues a new link. `pipetune remote disable` closes the listener. Live edits stay in memory, and the source preset retains its saved settings.
+Use `pipetune remote link` to show the link again. `pipetune remote rotate` disconnects paired devices and issues a new link. `pipetune remote disable` closes the listener. Live edits stay in memory until you save a preset in the remote editor.
+
+The editor saves presets on the playback PC in `$XDG_CONFIG_HOME/pipetune/remote-presets.json`
+or `~/.config/pipetune/remote-presets.json` if `XDG_CONFIG_HOME` is unset.
+The remote editor gives your saved copy priority over an EffeTune preset with the same name. The original stays unchanged.
 
 Use HTTP on a trusted LAN. To serve HTTPS, select Use HTTPS and choose the PEM certificate and private key files before turning the switch on. From the command line, run `pipetune remote enable 192.168.1.20 47300 /path/to/cert.pem /path/to/key.pem` with a certificate valid for that IP address and trusted by each client.
 
@@ -768,6 +777,13 @@ See [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html).
 
 ## History
 
+- 2.23.0
+  - Updated the DSP engine to EffeTune 2.23.0. [Mode Swap](./docs/en/details.md#mode-swap) switches between major and minor while preserving the tonic. [Swing](./docs/en/details.md#swing) adjusts the timing of notes between beats without changing their pitch.
+  - [Room Tuning Reverb](./docs/en/details.md#room-tuning-reverb) recreates the sound of a room designed in EffeTune. The playback PC needs both the preset and the room's saved impulse response.
+  - [Speaker Virtualizer](./docs/en/details.md#speaker-virtualizer) uses the included measurements to recreate the sound of stereo speakers over headphones.
+  - You can now save and reload presets in the [remote editor](#editing-dsp-from-another-device-experimental). PipeTune stores your edits separately, leaving the original EffeTune presets unchanged.
+  - [Just Intonation](./docs/en/details.md#just-intonation) now detects the key automatically by default. [MultiChannel Panel](./docs/en/details.md#multichannel-panel) lets you invert polarity independently on up to 16 channels.
+  - [Cassette Artifacts](./docs/en/details.md#adaptive-prediction-and-cassette-artifacts) now supports Wow/Flutter up to 3%. Tube Simulator now applies your settings immediately after a reset.
 - 2.22.0
   - Updated the DSP engine to EffeTune 2.22.0. [FIR Crossover](./docs/en/details.md#fir-crossover) now supports filters with 512, 1,024, 2,048, or 4,096 taps for lower latency in Linear Phase mode.
   - Changing only the crossover frequencies in [Channel Divider](./docs/en/details.md#channel-divider) now preserves echoes and reverb tails in other effects, whether you edit remotely or reload a preset. Fixed a volume spike that could occur during rapid frequency changes.

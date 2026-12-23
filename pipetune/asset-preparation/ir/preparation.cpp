@@ -4,6 +4,7 @@
  * https://github.com/kekyo/pipetune/
  */
 #include "preparation.h"
+#include "common/resample.h"
 
 #include <algorithm>
 #include <array>
@@ -210,6 +211,49 @@ static IrAnalysis analyze(const Audio &audio, const ConvolutionConfig &config) {
   return result;
 }
 
+static void emitIr(Audio &prepared, const IrConfiguration &configuration, PreparedIr &result) {
+  const auto &config = configuration.convolution;
+  // Emission selects channels only after host preparation and does not renormalize a capacity fade.
+  prepared.channels.resize(configuration.assetChannels);
+  auto low = std::uint32_t{1};
+  auto high = static_cast<std::uint32_t>(prepared.channels.front().size());
+  while (low < high) {
+    const auto middle = low + (high - low + 1u) / 2u;
+    if (convolutionFootprint(middle, configuration.assetChannels, config) <= 32u * 1024u * 1024u) low = middle;
+    else high = middle - 1u;
+  }
+  result.capacityLimited = low < prepared.channels.front().size();
+  if (result.capacityLimited) {
+    for (auto &channel : prepared.channels) channel.resize(low);
+    fadeOut(prepared);
+  }
+  result.analysis = analyze(prepared, config);
+  result.asset = encodeConvolution(prepared, config);
+}
+
+PreparedIr prepareRoomIr(Audio audio, std::uint32_t sampleRate) {
+  if (audio.sampleRate != 48000 || audio.channels.size() != 2 || audio.channels[0].empty() ||
+      audio.channels[0].size() != audio.channels[1].size())
+    throw std::invalid_argument("expected a 48 kHz stereo room response");
+  const auto config = resolveIrConfiguration(sampleRate, 2, 2, "indep", 128, "auto");
+  if (static_cast<std::uint64_t>(audio.channels[0].size()) * config.sampleRate >
+      (64u * 1024u * 1024u / (2 * sizeof(float))) * std::uint64_t{48000})
+    throw std::length_error("converted room response exceeds its PCM budget");
+  // The room model already includes propagation time and gain. Compensate only
+  // for the sample density and the kernel's sqrt(divider) wet interpolation.
+  // https://github.com/Frieve-A/effetune/blob/v2.23.0/js/ir-library/room-tuning-ir.js
+  const auto gain = 48000.0 / config.sampleRate / std::sqrt(config.convolution.rateDivider);
+  for (auto &channel : audio.channels) {
+    if (config.sampleRate != audio.sampleRate)
+      channel = resampleMeasurement(channel, audio.sampleRate, config.sampleRate, 0);
+    for (auto &sample : channel) sample = static_cast<float>(sample * gain);
+  }
+  audio.sampleRate = config.sampleRate;
+  auto result = PreparedIr{};
+  emitIr(audio, config, result);
+  return result;
+}
+
 PreparedIr prepareIr(const Audio &audio, const IrConfiguration &configuration, const IrOptions &options) {
   const auto &config = configuration.convolution;
   if (audio.sampleRate != configuration.sampleRate || audio.sampleRate == 0 ||
@@ -304,22 +348,7 @@ PreparedIr prepareIr(const Audio &audio, const IrConfiguration &configuration, c
   if (!options.directCut) result.finalGains = normalizationGains(prepared, config.topology);
   applyGains(prepared, result.finalGains);
 
-  // Emission selects channels only after host preparation and does not renormalize a capacity fade.
-  prepared.channels.resize(configuration.assetChannels);
-  auto low = std::uint32_t{1};
-  auto high = static_cast<std::uint32_t>(prepared.channels.front().size());
-  while (low < high) {
-    const auto middle = low + (high - low + 1u) / 2u;
-    if (convolutionFootprint(middle, configuration.assetChannels, config) <= 32u * 1024u * 1024u) low = middle;
-    else high = middle - 1u;
-  }
-  result.capacityLimited = low < prepared.channels.front().size();
-  if (result.capacityLimited) {
-    for (auto &channel : prepared.channels) channel.resize(low);
-    fadeOut(prepared);
-  }
-  result.analysis = analyze(prepared, config);
-  result.asset = encodeConvolution(prepared, config);
+  emitIr(prepared, configuration, result);
   return result;
 }
 

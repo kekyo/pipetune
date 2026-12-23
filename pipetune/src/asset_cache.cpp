@@ -178,28 +178,6 @@ static cardio::promise<void> touchEntry(GFile *file) {
   if (!updated) throw std::runtime_error("cannot update asset cache age");
 }
 
-static cardio::promise<void> ensureDirectory(const std::filesystem::path &path) {
-  if (path.empty() || path == path.root_path()) co_return;
-  const auto file = CacheObject<GFile>(g_file_new_for_path(path.c_str()), g_object_unref);
-  auto existing = CacheObject<GFileInfo>(nullptr, g_object_unref);
-  try { existing.reset(co_await cardio::gio::query_info(file.get(), "standard::type", G_FILE_QUERY_INFO_NONE)); }
-  catch (const std::exception &) {}
-  if (existing) {
-    if (g_file_info_get_file_type(existing.get()) != G_FILE_TYPE_DIRECTORY)
-      throw std::runtime_error("asset cache path is not a directory");
-    co_return;
-  }
-  co_await ensureDirectory(path.parent_path());
-  auto failure = std::exception_ptr{};
-  try { co_await cardio::gio::make_directory(file.get()); }
-  catch (...) { failure = std::current_exception(); }
-  if (failure) {
-    const auto current = CacheObject<GFileInfo>(
-        co_await cardio::gio::query_info(file.get(), "standard::type", G_FILE_QUERY_INFO_NONE), g_object_unref);
-    if (g_file_info_get_file_type(current.get()) != G_FILE_TYPE_DIRECTORY) std::rethrow_exception(failure);
-  }
-}
-
 struct DiskEntry {
   std::filesystem::path path;
   std::uint64_t bytes;

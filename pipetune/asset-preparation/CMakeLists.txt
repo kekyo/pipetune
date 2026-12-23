@@ -11,7 +11,7 @@ target_compile_features(pipetune_asset_convolution PUBLIC cxx_std_20)
 target_compile_options(pipetune_asset_convolution PRIVATE -Wall -Wextra -Wpedantic -Werror -ffp-contract=off)
 
 add_library(pipetune_asset_ir STATIC ir/preparation.cpp)
-target_link_libraries(pipetune_asset_ir PUBLIC pipetune_asset_convolution)
+target_link_libraries(pipetune_asset_ir PUBLIC pipetune_asset_convolution pipetune_asset_measurement)
 target_compile_options(pipetune_asset_ir PRIVATE -Wall -Wextra -Wpedantic -Werror -ffp-contract=off)
 
 find_package(PkgConfig REQUIRED)

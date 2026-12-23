@@ -636,8 +636,9 @@ static bool testChannelDividerEdits(const std::filesystem::path &directory) {
 static bool testLiveLatencyChanges(const std::filesystem::path &directory) {
   const auto path = directory / "retime.effetune_preset";
   const auto recipe = [](std::string_view mode) {
-    const auto effect = mode == "on" || mode == "off" ?
-        std::string(R"({"nm":"Just Intonation","en":)") + (mode == "on" ? "true}" : "false}") :
+    const auto effect = mode.ends_with("on") || mode.ends_with("off") ?
+        std::string(R"({"nm":")") + std::string(mode.substr(0, mode.rfind('/'))) +
+            R"(","en":)" + (mode.ends_with("on") ? "true}" : "false}") :
         std::string(R"({"nm":"MD Simulator","mx":0,"md":")") + std::string(mode) +
             R"("},{"nm":"Just Intonation","ch":"All"})";
     return "[" + effect + R"(,{"nm":"Delay","ch":"34","ds":20,"mx":100,"fb":0,"dp":0,"hd":20000,"ld":20}])";
@@ -649,10 +650,13 @@ static bool testLiveLatencyChanges(const std::filesystem::path &directory) {
   using Mode = std::pair<std::string_view, unsigned>;
   for (const auto &modes : {std::vector<Mode>{{"SP (292 kbps)", 3026}, {"LP2 (132 kbps)", 3154},
                                 {"LP4 (66 kbps)", 3154}, {"SP (292 kbps)", 3026}},
-                            std::vector<Mode>{{"off", 0}, {"on", 5963}, {"off", 0}, {"on", 5963}}}) {
+                            std::vector<Mode>{{"Just Intonation/off", 0}, {"Just Intonation/on", 5963},
+                                              {"Just Intonation/off", 0}, {"Just Intonation/on", 5963}},
+                            std::vector<Mode>{{"Mode Swap/off", 0}, {"Mode Swap/on", 11264}, {"Mode Swap/off", 0}},
+                            std::vector<Mode>{{"Swing/off", 0}, {"Swing/on", 13440}, {"Swing/off", 0}}}) {
     auto initial = load(recipe(modes.front().first));
     if (!check(initial && initial->latencyFrames() == modes.front().second &&
-                   initial->activePluginCount() == (modes.front().first == "off" ? 1u : 2u),
+                   initial->activePluginCount() == (modes.front().first.ends_with("/off") ? 1u : 2u),
                "initial DSP latency and enabled count")) return false;
     auto slot = pipetune::DspPipelineSlot(std::move(initial));
     auto at = 0u;
@@ -661,7 +665,7 @@ static bool testLiveLatencyChanges(const std::filesystem::path &directory) {
       const auto next = std::make_shared<const std::string>(recipe(mode));
       auto fresh = load(*next);
       if (!check(fresh && fresh->latencyFrames() == latency, "latency of a freshly loaded mode")) return false;
-      for (auto start = 0u; start < 8192; start += 128) {
+      for (auto start = 0u; start < 16384; start += 128) {
         if (start == 128) {
           auto edit = pipetune::DspPipelineEdit(slot);
           if (!pipetune::runPreparation<bool>([&] { return edit.prepare(next, {}, {}); }) ||

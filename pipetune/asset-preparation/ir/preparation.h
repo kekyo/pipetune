@@ -78,5 +78,15 @@ IrConfiguration resolveIrConfiguration(std::uint32_t sampleRate, std::uint32_t c
  */
 PreparedIr prepareIr(const Audio &audio, const IrConfiguration &configuration, const IrOptions &options);
 
+/**
+ * Preserves the absolute level and arrival times of a Room Tuning response.
+ * @param audio Original 48 kHz stereo response.
+ * @param sampleRate Engine processing rate in hertz.
+ * @return Independent left and right responses with automatic rate selection.
+ * @throws std::invalid_argument The original is not a 48 kHz stereo response.
+ * @throws std::length_error The converted audio exceeds the PCM budget.
+ */
+PreparedIr prepareRoomIr(Audio audio, std::uint32_t sampleRate);
+
 } // namespace pipetune::assets
 #endif

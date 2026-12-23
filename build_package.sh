@@ -551,6 +551,8 @@ validate_deb_package() {
 		usr/share/applications/net.kekyo.pipetune_gtk.desktop \
 		etc/xdg/autostart/net.kekyo.pipetune_gtk.desktop \
 		usr/share/icons/hicolor/scalable/apps/pipetune.svg \
+		usr/share/pipetune/remote-editor/js/speaker-virtualizer/hrir-data.generated.js \
+		usr/share/pipetune/remote-editor/js/speaker-virtualizer/SADIE-II.NOTICE.txt \
 		usr/share/doc/pipetune/README.md \
 		usr/share/doc/pipetune/README.daemon.md \
 		usr/share/doc/pipetune/README.gtk.md \

@@ -31,17 +31,19 @@ struct PhaseWeights {
   std::vector<double> weights;
 };
 
-std::vector<float> resampleMeasurement(std::span<const float> input, std::uint32_t sourceRate,
+template<typename T>
+static std::vector<float> resample(std::span<const T> input, std::uint32_t sourceRate,
                                      std::uint32_t targetRate, std::uint32_t radius) {
   if (input.empty() || !sourceRate || !targetRate) throw std::invalid_argument("invalid measurement resampling input");
   if (sourceRate == targetRate) return {input.begin(), input.end()};
   const auto divisor = std::gcd(sourceRate, targetRate);
   const auto sourceStep = sourceRate / divisor, phaseCount = targetRate / divisor;
   const auto bandLimit = std::min(1.0, static_cast<double>(targetRate) / sourceRate);
-  const auto cutoff = bandLimit * 0.95;
+  const auto transition = bandLimit * 0.1;
+  const auto cutoff = bandLimit - transition / 2;
   constexpr auto beta = 0.1102 * (100 - 8.7);
   const auto normalizer = bessel(beta);
-  if (!radius) radius = static_cast<std::uint32_t>(std::ceil(92 / (4.57 * std::numbers::pi * bandLimit * 0.1)));
+  if (!radius) radius = static_cast<std::uint32_t>(std::ceil(92 / (4.57 * std::numbers::pi * transition)));
   // Coprime rates can have hundreds of thousands of distinct phases. Keep a
   // bounded preparation-local cache; collisions change cost, never coefficients.
   const auto bytesPerPhase = static_cast<std::uint64_t>(radius) * 2 * sizeof(double) + sizeof(PhaseWeights);
@@ -81,6 +83,16 @@ std::vector<float> resampleMeasurement(std::span<const float> input, std::uint32
     output[index] = static_cast<float>(interior ? weighted : total == 0 ? 0 : weighted / total);
   }
   return output;
+}
+
+std::vector<float> resampleMeasurement(std::span<const float> input, std::uint32_t sourceRate,
+                                       std::uint32_t targetRate, std::uint32_t radius) {
+  return resample(input, sourceRate, targetRate, radius);
+}
+
+std::vector<float> resampleMeasurement(std::span<const double> input, std::uint32_t sourceRate,
+                                       std::uint32_t targetRate, std::uint32_t radius) {
+  return resample(input, sourceRate, targetRate, radius);
 }
 
 } // namespace pipetune::assets

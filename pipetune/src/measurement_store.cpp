@@ -106,9 +106,8 @@ static int base64Digit(char c) {
   return c == '+' ? 62 : c == '/' ? 63 : -1;
 }
 
-bool decodeMeasurementSamples(std::string_view encoded, std::vector<float> &samples) {
+bool decodeMeasurementBytes(std::string_view encoded, std::vector<std::uint8_t> &bytes) {
   if (encoded.empty() || encoded.size() % 4 != 0) return false;
-  auto bytes = std::vector<std::uint8_t>{};
   bytes.reserve(encoded.size() / 4u * 3u);
   for (std::size_t i = 0; i < encoded.size(); i += 4) {
     const auto a = base64Digit(encoded[i]), b = base64Digit(encoded[i + 1]);
@@ -124,7 +123,12 @@ bool decodeMeasurementSamples(std::string_view encoded, std::vector<float> &samp
     if (padding < 2) bytes.push_back(static_cast<std::uint8_t>(value >> 8));
     if (padding == 0) bytes.push_back(static_cast<std::uint8_t>(value));
   }
-  if (bytes.empty() || bytes.size() % 4u != 0) return false;
+  return !bytes.empty();
+}
+
+bool decodeMeasurementSamples(std::string_view encoded, std::vector<float> &samples) {
+  auto bytes = std::vector<std::uint8_t>{};
+  if (!decodeMeasurementBytes(encoded, bytes) || bytes.size() % 4u != 0) return false;
   samples.reserve(bytes.size() / 4u);
   for (std::size_t i = 0; i < bytes.size(); i += 4) {
     const auto bits = std::uint32_t{bytes[i]} | (std::uint32_t{bytes[i + 1]} << 8) |

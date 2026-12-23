@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [bin] = process.argv.slice(2);
+const [bin, render] = process.argv.slice(2);
 const cli = (...args) =>
   execFileSync(bin, args, {
     encoding: "utf8",
@@ -75,7 +75,9 @@ try {
   assert.equal(publicStatus().clients, 1);
   assert.equal(initial.appName, "PipeTune");
   assert.ok(initial.effects.includes("Volume"));
-  assert.deepEqual(initial.features, []);
+  assert.ok(initial.features.includes("savePreset"));
+  for (const name of ["Mode Swap", "Swing", "Room Tuning Reverb", "Speaker Virtualizer"])
+    assert.ok(initial.effects.includes(name), name);
   assert.deepEqual(initial.pipeline, [{ nm: "Volume", en: true, vl: -6 }]);
   const corrections = [
     { nm: "Headphone EQ", en: true, tp: 8192, lt: "0" },
@@ -329,10 +331,10 @@ try {
   wave.write("WAVEfmt ", 8);
   wave.writeUInt32LE(16, 16);
   wave.writeUInt16LE(3, 20);
-  wave.writeUInt16LE(1, 22);
+  wave.writeUInt16LE(2, 22);
   wave.writeUInt32LE(48000, 24);
-  wave.writeUInt32LE(192000, 28);
-  wave.writeUInt16LE(4, 32);
+  wave.writeUInt32LE(384000, 28);
+  wave.writeUInt16LE(8, 32);
   wave.writeUInt16LE(32, 34);
   wave.write("data", 36);
   wave.writeUInt32LE(wave.length - 44, 40);
@@ -392,6 +394,65 @@ try {
     assert.equal(status.activePluginCount, 1);
     assert.ok(status.dspLatencyFrames > 0, stage.nm);
   }
+  cli("rate", "set", "48000", "suggest");
+  const roomChain = [
+    { nm: "Mode Swap", en: true, im: "Auto", ms: "Natural" },
+    { nm: "Swing", en: true, am4: 0, am8: 0, am16: 0 },
+    { nm: "Room Tuning Reverb", en: true, ir: id, roomName: "Studio", roomLayout: "plan" },
+    { nm: "Speaker Virtualizer", en: true, hd: "ku100", sa: 30, lt: "128" },
+  ];
+  const source = join(library, "effetune_presets.json");
+  const beforeSave = await readFile(source, "utf8");
+  const name = "Studio 2.23";
+  await next.request({ op: "chain", pipeline: roomChain });
+  await next.request({ op: "savePreset", name, pipeline: roomChain });
+  for (const [index, params] of [
+    [0, { ms: "Harmonic" }], [1, { am8: 5 }], [2, { dw: -3 }],
+    [3, { sa: 50, rm: 45 }], [3, { sa: 20, hd: "s2", lt: "256" }],
+  ]) {
+    await next.request({ op: "params", index, params });
+    Object.assign(roomChain[index], params);
+  }
+  const revised = await next.request({ op: "get" }, "state");
+  assert.deepEqual(revised.pipeline, roomChain);
+  assert.equal(JSON.parse(cli("--status")).dspLatencyFrames, 11264 + 13440 + 128 + 416);
+  await next.request({ op: "savePreset", name, pipeline: revised.pipeline });
+  await next.request({ op: "savePreset", name: "Metered", pipeline: [roomChain[0]] });
+  for (const invalid of ["", "  ", "__proto__", "x".repeat(257)])
+    await next.request({ op: "savePreset", name: invalid, pipeline: [] }, null, false);
+  await next.request({ op: "savePreset", name, pipeline: [{ nm: "unknown" }] }, null, false);
+  assert.equal((await next.request({ op: "get" }, "state")).rev, revised.rev);
+  assert.equal(await readFile(source, "utf8"), beforeSave);
+  await next.request({ op: "chain", pipeline: [] });
+  assert.ok((await observer.request({ op: "listPresets" }, "presets")).names.includes(name));
+  const saved = await observer.request({ op: "getPreset", name }, "preset");
+  assert.deepEqual(saved.pipeline, roomChain);
+  const comparePath = join(process.env.XDG_RUNTIME_DIR, "studio.effetune_preset");
+  const play = async (pipeline) => {
+    await writeFile(comparePath, JSON.stringify(pipeline));
+    return execFileSync(render, [comparePath, "48000", "2", "32768", "stereo-impulse"], {
+      maxBuffer: 2 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
+    });
+  };
+  const before = await play(revised.pipeline);
+  assert.equal((await play(saved.pipeline)).equals(before), true);
+  const [active, latency, ...samples] = before.toString().trim().split(/\s+/).map(Number);
+  assert.equal(active, 4);
+  assert.equal(latency, 25248);
+  assert.ok(samples.slice(0, 32768).some((value) => Math.abs(value) > 0.001));
+  assert.ok(samples.slice(32768).some((value) => Math.abs(value) > 0.001));
+  await next.request({ op: "chain", pipeline: saved.pipeline });
+  assert.equal(JSON.parse(cli("--status")).activePluginCount, 4);
+  assert.equal(JSON.parse(cli("--status")).dspLatencyFrames, 11264 + 13440 + 128 + 416);
+  assert.deepEqual((await observer.request({ op: "getPreset", name: "Metered" }, "preset")).pipeline, [roomChain[0]]);
+  const remoteFile = join(process.env.XDG_CONFIG_HOME, "pipetune", "remote-presets.json");
+  const stored = await readFile(remoteFile, "utf8");
+  assert.deepEqual(JSON.parse(stored)[name].plugins, roomChain);
+  await writeFile(remoteFile, "{");
+  await next.request({ op: "savePreset", name, pipeline: [] }, null, false);
+  assert.equal(await readFile(remoteFile, "utf8"), "{");
+  await writeFile(remoteFile, stored);
+  cli("rate", "set", "96000", "suggest");
   const liveIr = { nm: "IR Reverb", en: true, ir: id, cr: "full", lt: 128 };
   const trim = { nm: "Volume", en: true, vl: -3 };
   await next.request({ op: "chain", pipeline: [liveIr, trim] });
