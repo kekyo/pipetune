@@ -23,3 +23,5 @@ build-install: all
 
 uninstall:
 	@node scripts/uninstall.mjs "$(BUILD_DIR)" "$(PREFIX)" "$(DESTDIR)"
+
+include scripts/cppcheck.mk
