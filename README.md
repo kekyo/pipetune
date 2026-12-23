@@ -30,7 +30,11 @@ you can then immediately apply them in PipeTune to apply effects to all Linux so
 - You can load EffeTune preset files to apply a DSP pipeline to the audio output of the entire Linux system.
 - Loads standard and legacy EffeTune preset files with the `.effetune_preset` extension
   and applies the DSP pipeline to desktop audio.
-- Uses the native EffeTune 2.21.0 DSP engine.
+- Uses the native EffeTune 2.22.0 DSP engine.
+- [FIR Crossover](docs/en/details.md#fir-crossover) supports filters as short as 512 taps.
+  Shorter filters reduce latency in linear phase mode.
+- Adjusting only the crossover frequencies in [Channel Divider](docs/en/details.md#channel-divider)
+  preserves echoes and reverb tails in other effects during playback.
 - [Just Intonation](docs/en/details.md#just-intonation) adjusts chords toward pure intervals in the key of the song.
   It works at DSP rates of 48 and 96 kHz and adds about 124 ms of latency.
 - Changing the recording mode in [MD Simulator](docs/en/details.md#md-simulator) during playback also adjusts the timing of the other channels.
@@ -44,7 +48,7 @@ you can then immediately apply them in PipeTune to apply effects to all Linux so
   [Measuring with EffeTune](https://github.com/Frieve-A/effetune/blob/v2.18.0/docs/measurement.md#measuring-with-the-effect-pipeline)
 - SoundFont Note Player (formerly SFZ Note Player) loads SFZ instruments registered in EffeTune with ARIA bank definitions
   for variables and sample locations, generated waveforms, and semitone sample
-  selection.
+  selection. The default memory limit is 256 MiB per instrument. You can raise it in settings for larger instruments.
 - SoundFont Note Player uses the `Classic` or `Event` note detection mode saved in EffeTune.
 - Automatically negotiates the sampling rate with the PipeWire graph, or computes the DSP at specified rates of 44.1, 48, 96, 192, or 384 kHz.
 - You can choose Scalar for compatibility, select SIMD automatically, or pin an instruction set supported by your CPU.
@@ -764,6 +768,9 @@ See [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html).
 
 ## History
 
+- 2.22.0
+  - Updated the DSP engine to EffeTune 2.22.0. [FIR Crossover](./docs/en/details.md#fir-crossover) now supports filters with 512, 1,024, 2,048, or 4,096 taps for lower latency in Linear Phase mode.
+  - Changing only the crossover frequencies in [Channel Divider](./docs/en/details.md#channel-divider) now preserves echoes and reverb tails in other effects, whether you edit remotely or reload a preset. Fixed a volume spike that could occur during rapid frequency changes.
 - 2.21.0
   - Updated the DSP engine to EffeTune 2.21.0. [Just Intonation](./docs/en/details.md#just-intonation) tunes chords toward pure intervals in the key saved in the preset. At DSP sample rates other than 48 or 96 kHz, PipeTune skips this effect and keeps playing.
   - PipeTune now keeps channels in sync when you change the recording mode in [MD Simulator](./docs/en/details.md#md-simulator) or switch Just Intonation on or off during playback.

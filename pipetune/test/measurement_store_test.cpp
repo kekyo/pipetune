@@ -93,7 +93,7 @@ int main() {
   static_cast<void>(render());
   const auto corrected = render();
   auto energy = 0.0;
-  for (const auto sample : corrected) { check(std::isfinite(sample), "corrected PCM must be finite"); energy += sample * sample; }
+  for (const double sample : corrected) { check(std::isfinite(sample), "corrected PCM must be finite"); energy += sample * sample; }
   check(energy > 0 && corrected.front() == 0, "the reference must contain delayed correction, not bypassed PCM");
   const auto latency = active.pipeline->latencyFrames();
   std::ofstream(originalFile) << R"({"effectPipeline":{"pluginNames":[]},)" << original.substr(1);

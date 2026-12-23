@@ -69,7 +69,7 @@ static bool testNeutralRates(const std::filesystem::path &path) {
                        loaded.pipeline->latencyFrames() == 0, "Tonal neutral routing must be active without delay")) return false;
         for (auto start = 0u; start < 8197u;) {
           const auto count = std::min(257u, 8197u - start);
-          auto audio = std::vector<float>(c.channels * count);
+          auto audio = std::vector<float>(std::size_t{c.channels} * count);
           for (auto ch = 0u; ch < c.channels; ++ch)
             for (auto i = 0u; i < count; ++i)
               audio[ch * count + i] = static_cast<float>(0.1 * std::sin(

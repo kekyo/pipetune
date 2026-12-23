@@ -1003,7 +1003,7 @@ static cardio::promise<PipelineLoadResult> prepareMainLoopReplacementAsync(
   try {
     auto result = std::move(co_await withPreparationTermination<PipelineLoadResult>(prepare, ticket.source, interrupted));
     if (interrupted) completeRuntime(runtime);
-    co_return result;
+    co_return std::move(result);
   } catch (...) {
     if (interrupted) completeRuntime(runtime);
     throw;

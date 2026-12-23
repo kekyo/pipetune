@@ -62,7 +62,7 @@ static bool testAttackRouting(const std::filesystem::path &path) {
         }
         for (auto start = 0u; start < frames;) {
           const auto count = std::min(repeat == 1 ? 63u : 257u, frames - start);
-          auto audio = std::vector<float>(testCase.channels * count);
+          auto audio = std::vector<float>(std::size_t{testCase.channels} * count);
           for (auto ch = 0u; ch < testCase.channels; ++ch)
             for (auto i = 0u; i < count; ++i)
               if (start + i == 173u) audio[ch * count + i] = 0.1F / (ch + 1u);
@@ -126,7 +126,7 @@ static bool testAttackComponents(const std::filesystem::path &path) {
                          pipetune::ProcessStatus::ok, "Attack component processing failed")) return false;
           output.insert(output.end(), audio.begin(), audio.end());
           for (auto i = 0u; i < count; ++i)
-            if (start + i >= 24000) energies[setting] += audio[i] * audio[i];
+            if (start + i >= 24000) energies[setting] += double{audio[i]} * audio[i];
           start += count;
         }
       }
@@ -185,7 +185,7 @@ static bool testBassRatesAndChannels(const std::filesystem::path &path) {
         auto weight = 0.0;
         for (auto start = 0u; start < frames;) {
           const auto count = std::min(repeat == 0 ? 257u : 63u, frames - start);
-          auto audio = std::vector<float>(testCase.channels * count);
+          auto audio = std::vector<float>(std::size_t{testCase.channels} * count);
           for (auto ch = 0u; ch < testCase.channels; ++ch)
             for (auto i = 0u; i < count; ++i)
               audio[ch * count + i] = static_cast<float>(0.25 *

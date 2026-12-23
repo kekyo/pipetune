@@ -155,7 +155,7 @@ static bool testIrEditPreservesTail(const std::filesystem::path &directory) {
     if (block >= 60) {
       for (auto i = 128u; i < pcm.size(); ++i) {
         if (!check(pcm[i] == expected[i], "loading IR on L must preserve the reverb tail on R")) return false;
-        tail += pcm[i] * pcm[i];
+        tail += double{pcm[i]} * pcm[i];
       }
     }
     if (block >= 180) for (auto i = 0u; i < 128; ++i) peak = std::max(peak, std::abs(pcm[i]));
@@ -218,6 +218,8 @@ static bool testFilterEdits(const std::filesystem::path &directory) {
       Pair{"Distortion Correction", R"("fl":"Short")", R"("ms":"first")", R"("ms":"second")"},
       Pair{"5Band FIR PEQ", R"("lt":"0","pm":"min","tp":8192,"f2":1000,"t2":"pk","e2":true)", R"("g2":0)", R"("g2":6)"},
       Pair{"FIR Crossover", R"("lt":"0","bc":2,"pm":"min","tp":8192,"s1":-48)", R"("f1":400)", R"("f1":1200)", 4},
+      Pair{"FIR Crossover", R"("lt":"128","bc":2,"pm":"lin")", R"("tp":8192)", R"("tp":512)", 4},
+      Pair{"FIR Crossover", R"("lt":"128","bc":2,"pm":"lin")", R"("tp":512)", R"("tp":8192)", 4},
       Pair{"Group Delay EQ", R"("lt":"0","tp":4096)", R"("d7":-1)", R"("d7":2)"},
       Pair{"Group Delay PEQ", R"("lt":"0","tp":4096,"t0":"pk","f0":1000,"q0":1,"e0":true)", R"("d0":-1)", R"("d0":1)"},
       Pair{"Group Delay EQ", R"("lt":"0","tp":4096)", R"("d7":0)", R"("d7":2)"},
@@ -281,8 +283,10 @@ static bool testFilterEdits(const std::filesystem::path &directory) {
                  reference.pipeline->process(expected, pair.channels, 256, block / 187.5) == pipetune::ProcessStatus::ok,
                  "render edited and new filters")) return false;
       for (auto i = 0u; i < actual.size(); ++i) {
-        energy += expected[i] * expected[i];
-        difference += (actual[i] - expected[i]) * (actual[i] - expected[i]);
+        const double reference = expected[i];
+        const auto delta = actual[i] - reference;
+        energy += reference * reference;
+        difference += delta * delta;
       }
     }
     if (!(energy > 0 && difference < 1e-8 && slot.activeLatencyFrames() == reference.pipeline->latencyFrames())) {

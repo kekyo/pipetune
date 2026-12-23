@@ -75,8 +75,9 @@ static void changed(const pipetune::OutputInventoryResult &snapshot, void *data)
   const auto output = std::find_if(snapshot.outputs.begin(), snapshot.outputs.end(),
       [](const auto &entry) { return entry.nodeName == "inventory.dynamic"; });
   const auto present = output != snapshot.outputs.end();
-  const auto volume = present ? std::find_if(snapshot.volumes.begin(), snapshot.volumes.end(),
-      [&output](const auto &entry) { return entry.nodeSerial == output->nodeSerial; }) : snapshot.volumes.end();
+  const auto volume = std::ranges::find_if(snapshot.volumes, [&](const auto &entry) {
+    return present && entry.nodeSerial == output->nodeSerial;
+  });
   if (state.step == 0) {
     state.step = 1;
     if (!createOutput(state, 6)) fail(state, "could not create the dynamic output");

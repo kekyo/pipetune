@@ -89,7 +89,7 @@ static bool testClicks(const std::filesystem::path &path) {
           auto lastChanged = -1.0;
           for (auto start = 0u; start < frames;) {
             const auto count = std::min(repeat == 0 ? 257u : 113u, frames - start);
-            auto audio = std::vector<float>(c.channels * count);
+            auto audio = std::vector<float>(std::size_t{c.channels} * count);
             for (auto ch = 0u; ch < c.channels; ++ch)
               for (auto i = 0u; i < count; ++i)
                 audio[ch * count + i] = start + i < c.rate / 2u ? 0.0F :

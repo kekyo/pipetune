@@ -2,11 +2,11 @@
 
 ## Boundary and replacement policy
 
-PipeTune's native DSP engine follows the EffeTune application tag v2.21.0, commit
-`0f86fb39590dd36cf41f939cb08df7b969484fd2`. The C++20 libraries in
+PipeTune's native DSP engine follows the EffeTune application tag v2.22.0, commit
+`264a6dbdd0dbfe3336b37d85434c22066c74e14e`. The C++20 libraries in
 `asset-preparation/` adapt the JavaScript preparation needed before the upstream
 native kernels can run. The SFZ bank and generator preparation inherited from 2.17.0
-matches the 2.21.0 packer for PipeTune's supported resident instruments.
+matches the 2.22.0 packer for PipeTune's supported resident instruments.
 The cache key includes the source identity and preparation contract. PipeTune
 can reuse resident SFZ banks cached by the 2.18.0 build.
 The libraries accept values, source text, and decoded PCM in
@@ -15,11 +15,15 @@ depend on PipeWire, GTK, JSON storage, XDG paths, a decoder, or the native engin
 
 The host in `src/` owns registration lookup, asynchronous I/O, decoding,
 snapshot verification, cache storage, memory admission, and native activation.
+For [FIR Crossover](https://github.com/Frieve-A/effetune/blob/v2.22.0/js/fir-crossover/design-core.js),
+the host accepts powers of two from 512 through 131072 taps as numbers or decimal strings.
+It regenerates the filter delay from the effective tap count and phase. Other FIR designers
+keep their own tap ranges.
 In particular, `sfz_asset_loader.cpp` does not implement SFZ opcodes, region
 selection rules, or numeric bank offsets. This keeps an eventual upstream C++
 replacement local to the preparation library and its value adapter. Such an
 upstream port is a possible future integration.
-The [2.21.0 native audio host](https://github.com/Frieve-A/effetune/blob/v2.21.0/native/audio-engine/host/assets.cpp)
+The [2.22.0 native audio host](https://github.com/Frieve-A/effetune/blob/v2.22.0/native/audio-engine/host/assets.cpp)
 accepts prepared payloads. Measurement lookup, filter design and instrument conversion
 remain the caller's responsibility.
 
@@ -145,6 +149,11 @@ the native copy until each owner releases it. Old and candidate pipelines share
 the 4 GiB budget on 64-bit hosts or 1 GiB on 32-bit hosts. These are admission
 limits for asset work, not process RSS limits. The disk cache has a separate
 default 2 GiB limit with unused entries reclaimed first.
+
+PipeTune's default per-instrument SFZ limit remains 256 MiB. The
+[EffeTune desktop default](https://github.com/Frieve-A/effetune/blob/v2.22.0/js/sfz/limits.js)
+is 512 MiB to keep larger banks and decoded pages resident. PipeTune loads complete
+instruments and allocates no bank storage for an unused instrument.
 
 For SFZ, the host supplies the complete control prefix, full payload size,
 processing rate, maximum frame count, and actual output width to

@@ -874,6 +874,7 @@ static bool testVisualizationPresets(const std::filesystem::path &directory) {
     const auto parameters = name == "Analog Meter" ?
         R"({"md":"Custom","de":"True Peak","nr":3000,"os":25})" :
         name == "Note Spectrogram" ? R"({"te":true,"ck":true})" :
+        name == "Stereo Meter" ? R"({"dc":250})" :
         name == "Oscilloscope" ? R"({"dt":10})" :
         R"({"mn":{},"cl":"Normal","hq":true})";
     nodes += "{\"name\":\"" + std::string(name) + "\",\"parameters\":" + parameters +
@@ -1022,7 +1023,7 @@ static bool testSpatialMapper(const std::filesystem::path &directory) {
       const auto frames = testCase.latency + 4099u;
       for (auto start = 0u; start < frames;) {
         const auto count = std::min(257u, frames - start);
-        auto samples = std::vector<float>(testCase.channels * count);
+        auto samples = std::vector<float>(std::size_t{testCase.channels} * count);
         for (auto ch = 0u; ch < testCase.channels; ++ch)
           for (auto i = 0u; i < count; ++i)
             samples[ch * count + i] = start + i == 173u ? (ch + 1u) * 0.01F : 0.0F;
@@ -1081,7 +1082,7 @@ static bool testTvAudioSimulator(const std::filesystem::path &directory) {
       if (!check(loaded.pipeline->process(audio, 2, 127,
                   static_cast<double>(block * 127u) / rates[i]) == pipetune::ProcessStatus::ok,
                  "TV Audio Simulator must process its supported rates")) return false;
-      for (const auto value : audio) energy += value * value;
+      for (const double value : audio) energy += value * value;
     }
     if (!check(std::isfinite(energy) && energy > 0.001,
                "TV Audio Simulator standards must produce finite nonzero audio")) return false;
@@ -1143,7 +1144,7 @@ static bool testEffeTune210Pipeline(const std::filesystem::path &directory) {
       if (!check(loaded.pipeline->process(samples, 2, 128,
                   static_cast<double>(block * 128u) / 48000.0) == pipetune::ProcessStatus::ok,
                  "EffeTune 2.10 preset processing failed")) return false;
-      for (const auto sample : samples) energy += sample * sample;
+      for (const double sample : samples) energy += sample * sample;
     }
     if (!check(std::isfinite(energy) && energy > 0.01,
                "EffeTune 2.10 processors must render finite audible output")) return false;
@@ -1180,7 +1181,7 @@ static bool testEffeTune211Processor(const std::filesystem::path &directory,
                    pipetune::ProcessStatus::ok, "EffeTune 2.11 PCM processing failed")) return false;
     for (auto ch = 0u; ch < 2u; ++ch) {
       for (auto i = 0u; i < count; ++i) {
-        const auto value = audio[ch * count + i];
+        const double value = audio[ch * count + i];
         energy += value * value;
         difference += std::abs(value - input[ch * count + i]);
         if (attack) {
@@ -1620,10 +1621,17 @@ static bool testLiveAudioMarkers(const std::filesystem::path &directory) {
 }
 
 static bool testSfzFixedPreparationBudget(const std::filesystem::path &directory) {
+  auto context = pipetune::defaultPipelineLoadContext(1024);
+  context.assetMemoryBytes = 1024 * 1024;
+  for (const auto preset : {R"([{"nm":"Volume"}])",
+                            R"([{"nm":"Volume"},{"nm":"SoundFont Note Player","en":false,"sf":"missing"}])"}) {
+    const auto unused = writePreset(directory, "unused-sfz.effetune_preset", preset);
+    auto result = pipetune::loadDspPipeline(unused, {48000, 2, 128}, context);
+    if (!check(result.pipeline && result.pipeline->activePluginCount() == 1 && result.warnings.empty(),
+               "an unused SFZ instrument must consume no preparation budget")) return false;
+  }
   const auto path = writePreset(directory, "sfz-memory.effetune_preset",
       R"({"pipeline":[{"name":"SoundFont Note Player","parameters":{"dm":100,"wm":0}}]})");
-  auto context = pipetune::PipelineLoadContext{};
-  context.assetMemoryBytes = 1024 * 1024;
   const auto tiny = pipetune::loadDspPipeline(path, {48000, 2, 128}, context);
   if (!check(!tiny.pipeline && tiny.error.find("combined asset memory budget") != std::string::npos,
       "SFZ fixed preparation must be admitted even without an assigned instrument")) return false;

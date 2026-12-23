@@ -27,7 +27,11 @@ EffeTune上で、環境音を構成してプリセットとして保存すれば
   DSPパイプラインを適用できます。
 - `.effetune_preset`拡張子の標準形式および旧形式のEffeTuneプリセットファイルを
   読み込み、DSPパイプラインをデスクトップ音声へ適用します。
-- EffeTune 2.21.0のネイティブDSPエンジンを使用。
+- EffeTune 2.22.0のネイティブDSPエンジンを使用します。
+- [FIR Crossover](docs/ja/details.md#fir-crossover)で帯域を分けるときは、512タップからフィルターの長さを選べます。
+  線形位相では、短いフィルターほど遅延を抑えられます。
+- [Channel Divider](docs/ja/details.md#channel-divider)では、再生中に帯域の境界周波数だけを変えても、
+  ほかのエフェクトの遅延音や残響が途切れません。
 - [Just Intonation](docs/ja/details.md#just-intonation)は、曲の調に合わせて和音の音程を純正律に近づけます。
   DSPのサンプリング周波数が48 kHzまたは96 kHzのときに使えます。処理による遅延は約124ミリ秒です。
 - [MD Simulator](docs/ja/details.md#md-simulator)の録音モードを再生中に変更すると、ほかのチャンネルとのタイミングも調整します。
@@ -41,6 +45,7 @@ EffeTune上で、環境音を構成してプリセットとして保存すれば
   [EffeTuneの測定方法](https://github.com/Frieve-A/effetune/blob/v2.18.0/docs/measurement.md#measuring-with-the-effect-pipeline)
 - SoundFont Note Player（旧SFZ Note Player）は、音源の変数とサンプル配置を記すARIAバンク定義、生成波形、
   サンプル選択の半音調整を含む、EffeTuneで登録したSFZ音源を読み込めます。
+  音源ごとの容量上限は既定で256 MiBです。大きな音源を使う場合は設定画面で変更できます。
 - SoundFont Note Playerの音符検出方式はEffeTuneで保存した`Classic`または`Event`を使用します。
 - PipeWireグラフとのサンプリング周波数の自動交渉、または44.1、48、96、192、384 kHzの指定周波数でDSPを計算します。
 - DSPの実行方式は、互換性を重視したScalar、SIMDの自動選択、使用中のCPUが対応する命令セットから選べます。

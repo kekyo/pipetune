@@ -90,7 +90,7 @@ struct PipelineLoadContext {
   AssetCacheOptions assetCache = {};
   /** Combined asset working data and live native footprints; may lower the process default. */
   std::uint64_t assetMemoryBytes = kDefaultAssetMemoryBytes;
-  /** Per-instrument original, PCM, and bank/index budget; defaults to the app's 256 MiB. */
+  /** Per-instrument limit for originals, PCM and bank/index storage. PipeTune defaults to 256 MiB. */
   std::uint64_t sfzMaximumBytes = std::uint64_t{kDefaultSfzMaxSizeMiB} * 1024 * 1024;
 };
 
