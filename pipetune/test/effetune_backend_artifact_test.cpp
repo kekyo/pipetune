@@ -267,7 +267,9 @@ static std::uint32_t findKernelIndex(const BackendApi &api,
 }
 
 static void checkEffeTuneCatalog(const BackendApi &api) {
-  static constexpr std::array<std::string_view, 26> addedTypes = {
+  static constexpr std::array<std::string_view, 31> addedTypes = {
+      "MultiChannelPanelPlugin",
+      "ModeSwapPlugin", "SwingPlugin", "RoomTuningReverbPlugin", "SpeakerVirtualizerPlugin",
       "JustIntonationPlugin",
       "GroupDelayPEQPlugin", "MDSimulatorPlugin", "ClickRemoverPlugin",
       "ClipRestorerPlugin", "HumRemoverPlugin", "NoiseReductionPlugin",
@@ -278,11 +280,11 @@ static void checkEffeTuneCatalog(const BackendApi &api) {
       "RhythmAnalyzerPlugin", "AnalogMeterPlugin",
       "AdaptivePredictionEffectPlugin", "SFZNotePlayerPlugin", "SoundFontPlayerPlugin",
       "NetworkReceivePlugin", "NetworkSendPlugin", "HeadphoneEQPlugin", "SpeakerDistortionCorrectionPlugin"};
-  check(api.kernelCount() == 118u,
-        "EffeTune 2.22 backend catalog must contain 118 kernels");
+  check(api.kernelCount() == 122u,
+        "EffeTune 2.23 backend catalog must contain 122 kernels");
   for (const auto typeName : addedTypes) {
     check(findKernelIndex(api, typeName) < api.kernelCount(),
-          "EffeTune 2.22 backend catalog must contain every required kernel");
+          "EffeTune 2.23 backend catalog must contain every required kernel");
   }
   struct Contract {
     std::string_view type;
@@ -291,8 +293,13 @@ static void checkEffeTuneCatalog(const BackendApi &api) {
     std::uint32_t assetBytes;
   };
   for (const auto &contract : std::array{
-           Contract{"JustIntonationPlugin", 0xa30f649bu, 2u, 16u * 1024u * 1024u},
+           Contract{"JustIntonationPlugin", 0x876d86d8u, 2u, 16u * 1024u * 1024u},
            Contract{"TonalBalanceEQPlugin", 0x0a5d8c64u, 36u, 0u},
+           Contract{"ModeSwapPlugin", 0x32caacffu, 3u, 0u},
+           Contract{"SwingPlugin", 0x378f6edau, 3u, 0u},
+           Contract{"RoomTuningReverbPlugin", 0x96be6b1au, 7u, 33554432u},
+           Contract{"SpeakerVirtualizerPlugin", 0x3d9c1632u, 4u, 33554432u},
+           Contract{"MultiChannelPanelPlugin", 0xd3e936c3u, 95u, 0u},
            Contract{"RhythmAnalyzerPlugin", 0xf854c585u, 4u, 0u},
            Contract{"AnalogMeterPlugin", 0xad3d461cu, 7u, 0u},
            Contract{"AdaptivePredictionEffectPlugin", 0xebd8a6f0u, 10u, 0u},
@@ -311,10 +318,10 @@ static void checkEffeTuneCatalog(const BackendApi &api) {
     check(api.kernelParamsHash(index) == contract.hash && definition != nullptr &&
               definition->floatCount == contract.floats &&
               api.kernelParamBytesCapacity(index) == 0u,
-          "EffeTune 2.22 kernels must expose their official parameter layouts");
+          "EffeTune 2.23 kernels must expose their official parameter layouts");
     for (auto slot = 0u; slot < 4u; ++slot)
       check(api.kernelAssetCapacity(index, slot) == (slot == 0u ? contract.assetBytes : 0u),
-            "EffeTune 2.22 kernels must expose their official asset capacities");
+            "EffeTune 2.23 kernels must expose their official asset capacities");
   }
   const auto phaseSelectIndex = findKernelIndex(api, "PhaseSelectEqPlugin");
   check(phaseSelectIndex < api.kernelCount(),
@@ -329,14 +336,6 @@ static void checkEffeTuneCatalog(const BackendApi &api) {
   if (tubeIndex < api.kernelCount()) {
     check(api.kernelParamsHash(tubeIndex) == 0x07986b4bu,
           "EffeTune 2.12 Tube Simulator must retain its parameter layout");
-  }
-  const auto multiChannelPanelIndex =
-      findKernelIndex(api, "MultiChannelPanelPlugin");
-  check(multiChannelPanelIndex < api.kernelCount(),
-        "EffeTune 2.12 backend catalog must retain Multi Channel Panel");
-  if (multiChannelPanelIndex < api.kernelCount()) {
-    check(api.kernelParamsHash(multiChannelPanelIndex) == 0x9d3d18b9u,
-          "EffeTune 2.12 Multi Channel Panel must expose 16-channel parameters");
   }
 }
 
@@ -633,6 +632,35 @@ static std::vector<float> goldenInput(const GoldenCase &testCase) {
   if (testCase.stimulus == "noise")
     return seededNoiseInput(testCase.frameCount, testCase.channelCount, testCase.seed);
   auto audio = std::vector<float>(std::size_t{testCase.frameCount} * testCase.channelCount, 0.0F);
+  if (testCase.stimulus == "swingBeat") {
+    // Reproduce the 120 BPM pattern in EffeTune tools/dsp-parity/stimuli.mjs.
+    auto seed = 0x1234567u;
+    const auto noise = [&] {
+      seed = seed * 1664525u + 1013904223u;
+      return seed / 2147483648.0 - 1.0;
+    };
+    const double rate = testCase.sampleRate;
+    for (auto beat = 0u; ; ++beat) {
+      const auto start = static_cast<std::size_t>(std::round(beat * 0.25 * rate));
+      if (start >= testCase.frameCount) break;
+      const auto add = [&](double duration, auto voice) {
+        const auto count = std::min(testCase.frameCount - start, static_cast<std::size_t>(std::round(duration * rate)));
+        for (auto i = std::size_t{}; i < count; ++i)
+          audio[start + i] = static_cast<float>(audio[start + i] + voice(i / rate));
+      };
+      add(0.04, [&](double t) { return 0.12 * noise() * std::exp(-t / 0.012); });
+      if (beat % 2 != 0) continue;
+      add(0.3, [](double t) {
+        return 0.7 * std::sin(2 * std::numbers::pi * (50 * t + 1.8 * (1 - std::exp(-t / 0.03)))) * std::exp(-t / 0.12);
+      });
+      if (beat % 4 == 2) add(0.2, [&](double t) { return 0.35 * noise() * std::exp(-t / 0.05); });
+    }
+    for (auto i = 0u; i < testCase.frameCount; ++i)
+      audio[i] += static_cast<float>(0.01 * ((i % 240) / 120.0 - 1));
+    for (auto ch = std::size_t{1}; ch < testCase.channelCount; ++ch)
+      std::copy_n(audio.data(), testCase.frameCount, audio.data() + ch * testCase.frameCount);
+    return audio;
+  }
   for (auto ch = std::size_t{0}; ch < testCase.channelCount; ++ch) {
     for (auto frame = 0u; frame < testCase.frameCount; ++frame) {
       auto value = 0.0;
@@ -834,6 +862,8 @@ static std::vector<float> renderGoldenCase(const BackendApi &api,
       ++failures;
     }
     if (seeded == ET_OK && staged == ET_OK) {
+      if (std::string_view(testCase.typeName) == "TubeSimulatorPlugin")
+        check(api.instanceReset(engine, instance) == ET_OK, "reset must retain pending Tube Simulator settings");
       const auto assetReady = prepareGoldenAsset(api, engine, instance, testCase);
       check(assetReady, "golden asset must copy, become ACTIVE and reset before processing");
       if (!assetReady) { api.instanceDestroy(engine, instance); api.engineDestroy(engine); return {}; }
@@ -1058,8 +1088,14 @@ static void checkGoldenCases(const BackendApi &api, std::uint32_t variant,
   }
 }
 
-static void checkResetFilterGoldens(const BackendApi &api, std::uint32_t variant,
+static void checkSharedGoldens(const BackendApi &api, std::uint32_t variant,
                                     const std::filesystem::path &pluginRoot) {
+  checkMetadataGoldens(api, variant, pluginRoot / "modulation/mode_swap/golden", 7u);
+  checkMetadataGoldens(api, variant, pluginRoot / "modulation/swing/golden", 3u);
+  checkMetadataGoldens(api, variant, pluginRoot / "reverb/room_tuning_reverb/golden", 2u);
+  checkMetadataGoldens(api, variant, pluginRoot / "spatial/speaker_virtualizer/golden", 5u);
+  checkMetadataGoldens(api, variant, pluginRoot / "modulation/just_intonation/golden", 3u);
+  checkMetadataGoldens(api, variant, pluginRoot / "basics/multi_channel_panel/golden", 7u);
   for (const auto *path : {"basics/fir_crossover", "eq/five_band_fir_peq", "eq/group_delay_eq",
                            "eq/group_delay_peq", "eq/room_eq"})
     checkMetadataGoldens(api, variant, pluginRoot / path / "golden", 1u);
@@ -1262,7 +1298,7 @@ int main(int argc, char **argv) {
                            pluginRoot / "eq/fifteen_band_peq/golden", 1u, 9u);
       checkMetadataGoldens(scalar, PIPETUNE_EFFETUNE_BACKEND_VARIANT_SCALAR,
                            pluginRoot / "eq/headphone_eq/golden", 2u);
-      checkResetFilterGoldens(scalar, PIPETUNE_EFFETUNE_BACKEND_VARIANT_SCALAR, pluginRoot);
+      checkSharedGoldens(scalar, PIPETUNE_EFFETUNE_BACKEND_VARIANT_SCALAR, pluginRoot);
       checkTubeRuntimeContract(scalar);
       checkCallerFloatingPointState(scalar);
       checkDecayAndQuietInput(scalar);
@@ -1345,7 +1381,7 @@ int main(int argc, char **argv) {
         checkCatalogsMatch(scalar, simd);
         checkMetadataGoldens(simd, expected, pluginRoot / "eq/fifteen_band_peq/golden", 1u, 9u);
         checkMetadataGoldens(simd, expected, pluginRoot / "eq/headphone_eq/golden", 2u);
-        checkResetFilterGoldens(simd, expected, pluginRoot);
+        checkSharedGoldens(simd, expected, pluginRoot);
         checkTubeRuntimeContract(simd);
         checkCallerFloatingPointState(simd);
         checkDecayAndQuietInput(simd);

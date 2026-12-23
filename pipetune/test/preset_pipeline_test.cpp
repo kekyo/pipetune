@@ -569,6 +569,28 @@ static bool testTubeSimulator25Models(const std::filesystem::path &directory) {
   return true;
 }
 
+static bool testCassetteFlutterRange(const std::filesystem::path &directory) {
+  auto previous = std::vector<float>{};
+  for (const auto amount : {1, 3}) {
+    const auto path = writePreset(directory, "flutter.effetune_preset",
+        R"([{"nm":"Cassette Artifacts","wf":)" + std::to_string(amount) + "}]");
+    const auto result = pipetune::loadDspPipeline(path, {48000, 2, 256});
+    if (!check(result.pipeline != nullptr, result.error)) return false;
+    auto output = std::vector<float>{};
+    for (auto block = 0; block < 32; ++block) {
+      auto audio = std::array<float, 512>{};
+      for (auto i = 0; i < 256; ++i)
+        audio[i] = audio[i + 256] = 0.2F * std::sin((block * 256 + i) * 0.1F);
+      if (!check(result.pipeline->process(audio, 2, 256, block * 256 / 48000.0) == pipetune::ProcessStatus::ok,
+                 "Cassette must render the selected wow/flutter depth")) return false;
+      output.insert(output.end(), audio.begin(), audio.end());
+    }
+    if (!previous.empty() && !check(output != previous, "3% flutter must sound different from 1%")) return false;
+    previous = std::move(output);
+  }
+  return true;
+}
+
 static bool testTubeSimulatorLatency(const std::filesystem::path &directory) {
   const auto path = writePreset(
       directory, "tube-simulator.effetune_preset",
@@ -785,6 +807,7 @@ static bool testEffeTune27Multichannel(
   const auto panelPath = writePreset(
       directory, "effetune-2.7-panel.effetune_preset",
       R"json({"pipeline":[{"name":"MultiChannel Panel","enabled":true,"parameters":{
+        "p":[true,false],
         "m":[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,true]
       },"channel":"A"}]})json");
   const auto panel = pipetune::loadDspPipeline(
@@ -803,13 +826,13 @@ static bool testEffeTune27Multichannel(
     return false;
   }
   for (auto channel = std::uint32_t{0}; channel < channelCount; ++channel) {
-    const auto expected = channel == 15u ? 0.0F : 1.0F;
+    const auto expected = channel == 15u ? 0.0F : channel == 0u ? -1.0F : 1.0F;
     const auto samples = std::span<const float>(panelSamples).subspan(
         channel * frameCount, frameCount);
     if (!check(std::ranges::all_of(samples, [expected](float sample) {
                  return sample == expected;
                }),
-               "Multi Channel Panel must apply channel 16 parameters")) {
+               "MultiChannel Panel must invert only channel 1 and mute channel 16")) {
       return false;
     }
   }
@@ -1673,6 +1696,7 @@ int main() {
       testLegacyPreset(directory) && testEffeTune26Pipeline(directory) &&
       testGeneratedAssetDsp(directory) &&
       testTubeSimulator25Models(directory) &&
+      testCassetteFlutterRange(directory) &&
       testTubeSimulatorLatency(directory) &&
       testChannelLatencyCompensation(directory) &&
       testBalanceChannelPairs(directory) &&
