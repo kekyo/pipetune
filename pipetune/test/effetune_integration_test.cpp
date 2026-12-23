@@ -144,13 +144,13 @@ static void testMatrixReset(const pipetune::DspBackendApi &api) {
 
 int main(int argc, char **argv) {
   if (argc != 2) return 2;
-  check(pipetune::effetuneVersion() == "2.22.0", "the embedded app version must be 2.22.0");
-  check(pipetune::generatedDspCatalog().size() == 118, "the app catalog must contain 118 DSPs");
+  check(pipetune::effetuneVersion() == "2.23.0", "the embedded app version must be 2.23.0");
+  check(pipetune::generatedDspCatalog().size() == 122, "the app catalog must contain 122 DSPs");
   const auto *tuning = pipetune::findDspByDisplayName("Just Intonation");
   if (check(tuning && tuning->typeName == "JustIntonationPlugin", "Just Intonation must be registered")) {
     const auto defaults = pipetune::packDspParameters(*tuning, nullptr);
-    check(defaults.error.empty() && defaults.floats == std::vector<float>{0, 0},
-          "Just Intonation must default to C Major");
+    check(defaults.error.empty() && defaults.floats == std::vector<float>{0, 2},
+          "Just Intonation must default to C with automatic mode");
     check(tuning->assetCapacities[0] == 16u * 1024u * 1024u && !tuning->requiresExternalAssets,
           "Just Intonation's validation slot must not require a file for playback");
   }
@@ -161,6 +161,11 @@ int main(int argc, char **argv) {
     std::uint32_t assetBytes;
   };
   for (const auto &contract : std::array{
+           Contract{"ModeSwapPlugin", 0x32caacffu, 3u, 0u},
+           Contract{"SwingPlugin", 0x378f6edau, 3u, 0u},
+           Contract{"RoomTuningReverbPlugin", 0x96be6b1au, 7u, 33554432u},
+           Contract{"SpeakerVirtualizerPlugin", 0x3d9c1632u, 4u, 33554432u},
+           Contract{"MultiChannelPanelPlugin", 0xd3e936c3u, 95u, 0u},
            Contract{"RhythmAnalyzerPlugin", 0xf854c585u, 4u, 0u},
            Contract{"AnalogMeterPlugin", 0xad3d461cu, 7u, 0u},
            Contract{"AdaptivePredictionEffectPlugin", 0xebd8a6f0u, 10u, 0u},

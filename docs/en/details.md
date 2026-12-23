@@ -2,14 +2,14 @@
 
 ## Effect channels
 
-When an EffeTune 2.22.0 preset omits an effect's channel selection, the effect applies to the first two channels.
+When an EffeTune 2.23.0 preset omits an effect's channel selection, the effect applies to the first two channels.
 In mono mode (`pipetune --preset … --channels 1`), it applies to the sole channel.
 To process three or more channels together, select `A` on an effect that supports all channels.
-[EffeTune channel selection](https://github.com/Frieve-A/effetune/blob/v2.22.0/js/audio/dsp-pipeline-descriptor.js)
+[EffeTune channel selection](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/audio/dsp-pipeline-descriptor.js)
 
 ## FIR Crossover
 
-[FIR Crossover](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/plugins/basics.md#fir-crossover)
+[FIR Crossover](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/plugins/basics.md#fir-crossover)
 splits stereo audio into two to four frequency bands, each on a separate stereo output pair.
 Set the effect's channel selection (Ch) to All on a bus with an even number of channels from 4 to 16.
 Selecting a single stereo pair passes the audio through unchanged with no added delay, even on a wider bus.
@@ -23,7 +23,7 @@ Minimum Phase reports only the `Latency` setting. For example, at 96 kHz with 51
 
 ## Channel Divider
 
-[Channel Divider](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/plugins/basics.md#channel-divider)
+[Channel Divider](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/plugins/basics.md#channel-divider)
 also sends each frequency band to a separate stereo pair. Two bands need four output channels,
 three need six, and four need eight. Use F1 for two bands, F1 and F2 for three, and F1 through F3 for four.
 
@@ -31,13 +31,18 @@ When you change only the crossover frequencies in the remote editor or reload a 
 echoes and reverb tails in other effects continue playing. PipeTune may rebuild the signal path if you also
 change the band count, filter slopes, channel selection, or bus routing.
 
+## MultiChannel Panel
+
+[MultiChannel Panel](https://github.com/Frieve-A/effetune/blob/v2.23.0/dsp/plugins/basics/multi_channel_panel/params.json)
+lets you invert polarity independently for up to 16 channels.
+
 ## Just Intonation
 
 Just intonation tunes the notes of a chord toward simple whole-number frequency ratios.
 Switch the effect on and off during a sustained chord and listen for changes in beating.
-In EffeTune, set `Key` to the tonic and `Mode` to major or minor, then save the preset.
-Choose `C` and `Major` for C major or `A` and `Minor` for A minor. The default is C major.
-[EffeTune settings](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/plugins/modulation.md#just-intonation)
+`Mode` defaults to `Auto`. The effect preserves the original pitch until it detects the tonic and mode.
+To set the key manually, select `Major` and `C` for C major or `Minor` and `A` for A minor.
+[EffeTune settings](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/plugins/modulation.md#just-intonation)
 
 Use a DSP sample rate of 48 or 96 kHz. Leave the channel selection at Stereo or select a pair such as channels 3 and 4.
 Keep the default selection for mono. The effect adds 5,963 frames at 48 kHz or 11,956 frames at 96 kHz.
@@ -48,19 +53,61 @@ In Automatic mode, playback continues without Just Intonation at other rates.
 Tuning resumes when the rate returns to 48 or 96 kHz.
 For a channel warning, check whether the preset selects All, Left, Right or a single channel number.
 A skipped effect appears as Ignored and adds no delay.
-[Supported rates and channels](https://github.com/Frieve-A/effetune/blob/v2.22.0/plugins/modulation/just_intonation.js#L14-L25)
+[Supported rates and channels](https://github.com/Frieve-A/effetune/blob/v2.23.0/plugins/modulation/just_intonation.js#L10-L15)
+
+## Mode Swap
+
+[Mode Swap](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/plugins/modulation.md#mode-swap) switches between major and minor while preserving the tonic and rhythm.
+Set `Input Mode` to `Auto` to detect the key. Choose `Minor Scale` when converting to minor.
+
+[Supported rates](https://github.com/Frieve-A/effetune/blob/v2.23.0/plugins/modulation/mode_swap.js) are 44.1, 48, 88.2, 96, 176.4, 192, 352.8 and 384 kHz.
+Use the default selection or a stereo pair. Keep the default for mono.
+Latency is 11,264 frames (about 235 ms) at 48 kHz. Selecting All or a single channel bypasses Mode Swap.
+
+## Swing
+
+[Swing](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/plugins/modulation.md#swing) shifts notes between beats while preserving pitch and beat positions.
+In PipeTune, Swing detects beats in its audio input. It runs independently of MIDI and Rhythm Analyzer.
+
+[Supported rates](https://github.com/Frieve-A/effetune/blob/v2.23.0/plugins/modulation/swing.js) are 44.1, 48, 88.2, 96, 176.4 and 192 kHz.
+Select a single channel, a stereo pair or All. At 48 kHz, Swing adds 13,440 frames (280 ms) of latency
+even with all three sliders at 0%. Turn Swing off to remove the delay.
+
+## Room Tuning Reverb
+
+[Room Tuning Reverb](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/plugins/reverb.md#room-tuning-reverb) reproduces reflections and reverberation at the listening position in a room designed in EffeTune.
+The sound reaching this position after a short pulse is the room's impulse response (IR).
+Use EffeTune to design the room and create its IR. For playback on another PC, transfer the preset,
+the [room IR](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/ir-library/room-tuning-ir.js) registration and its 48 kHz stereo WAV file.
+
+Select a stereo pair. PipeTune preserves the level difference between channels and the arrival times of reflections.
+Processing adds 128 frames at 48 kHz or 382 frames at 96 kHz.
+Saving changes to the reverb level in the remote editor preserves the room name, current or planned layout and IR reference.
+
+## Speaker Virtualizer
+
+[Speaker Virtualizer](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/plugins/spatial.md#speaker-virtualizer) reproduces the sound reaching both ears from two speakers over headphones.
+The included [University of York measurements](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/speaker-virtualizer/SADIE-II.NOTICE.txt)
+cover 20 heads and five speaker angles. Adjust `Room` for the amount of reflection and `Room Decay` for the reverb time.
+
+[Supported rates](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/speaker-virtualizer/config.js) are 44.1, 48, 88.2, 96, 176.4 and 192 kHz.
+Select a stereo pair. Default latency is 288 frames at 48 kHz and 448 frames at 96 kHz.
+Even with `Latency` set to zero, sound travel time adds 160 frames at 48 kHz and 320 frames at 96 kHz.
+
+If the rate or channel selection is unsupported, PipeTune skips the affected effect, displays the reason
+and excludes its delay from compensation. Processing resumes when you restore supported settings.
 
 ## MD Simulator
 
-[MD Simulator](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/plugins/lofi.md#md-simulator)
+[MD Simulator](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/plugins/lofi.md#md-simulator)
 adds 3,026 frames of latency in SP mode and 3,154 in LP2 and LP4 at 48 kHz.
 When you switch modes during playback, PipeTune aligns parallel audio paths and reports the new latency to PipeWire.
 Check `dspLatencyFrames` in `pipetune --status` for the total preset delay in DSP frames.
 
 ## Presets with VST 3 or Audio Unit plug-ins
 
-[VST 3](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/vst3.md) and
-[Audio Unit](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/au.md) let EffeTune use external effects and instruments.
+[VST 3](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/vst3.md) and
+[Audio Unit](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/au.md) let EffeTune use external effects and instruments.
 PipeTune skips these plug-ins, marks enabled ones as Ignored with a warning, and processes the surrounding effects in order.
 You will hear neither the sound of an external instrument nor the changes made by an external effect.
 
@@ -264,7 +311,8 @@ gap is not a reported audio latency.
 [Cassette Artifacts](https://github.com/Frieve-A/effetune/blob/v2.13.0/docs/dsp/effects/cassette-artifacts/index.md)
 supports All, Encode Only, Encode + Artifacts, Artifacts + Decode, and Decode Only.
 PipeTune uses the mode saved in EffeTune. Noise Reduction Off bypasses the Dolby
-stages; a mode containing only those stages can therefore sound unchanged.
+stages. A mode containing only those stages can therefore sound unchanged.
+[Wow/Flutter](https://github.com/Frieve-A/effetune/blob/v2.23.0/dsp/plugins/lofi/cassette_artifacts/params.json) simulates tape speed fluctuations up to 3%.
 
 ## Headphone EQ
 
@@ -277,7 +325,7 @@ Supported sample rates are 44.1, 48, 88.2, 96, 176.4, and 192 kHz.
 
 ## External assets
 
-SoundFont Note Player, IR Reverb, Room EQ, and Distortion Correction read the data registered by EffeTune
+SoundFont Note Player, IR Reverb, Room Tuning Reverb, Room EQ, and Distortion Correction read the data registered by EffeTune
 desktop under `$XDG_CONFIG_HOME/effetune`, or `~/.config/effetune` when the XDG
 variable is unset. A preset contains references, so copying the preset alone
 does not copy its instrument, IR, or measurement. Register the original data
@@ -290,6 +338,7 @@ locations for an SFZ instrument.
 | --- | --- |
 | SoundFont Note Player | `sfz-references.json`, its registered SFZ root, any ARIA bank definitions in use, included definitions, and referenced sample files |
 | IR Reverb | `ir-library/index.json` and the single original or L/R original pair named in that index |
+| Room Tuning Reverb | A registration in `ir-library/index.json` and the room's 48 kHz stereo WAV file |
 | Room EQ | `measurement-backups/<id>.json`, including the selected channel response and, for Correction, every measurement point's IR |
 | Distortion Correction | The fitted speaker model (`speakerModel`) saved in `measurement-backups/<id>.json` |
 
@@ -393,7 +442,7 @@ PipeTune caches prepared assets under `$XDG_CACHE_HOME/pipetune/assets-v1`, or
 replaces the originals. Changes to originals or ARIA bank definitions and
 missing-file restoration trigger
 automatic reload. Damaged cache entries are regenerated; a cache write failure
-does not prevent playback of a successfully prepared asset. If SFZ, IR Reverb, Room EQ, or
+does not prevent playback of a successfully prepared asset. If SFZ, IR Reverb, Room Tuning Reverb, Room EQ, or
 Distortion Correction fails to reload, PipeTune keeps the active pipeline and reports the error. An unassigned
 effect remains active with a diagnostic. Disabled nodes and disabled sections
 do not load external files. Crosstalk Cancellation retains its existing behavior:

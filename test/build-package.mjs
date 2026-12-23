@@ -176,6 +176,10 @@ Description: PipeWire system-wide DSP and GTK control application
     join(stageRoot, "usr/share/icons/hicolor/scalable/apps/pipetune.svg"),
     "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n",
   );
+  const speakerData = join(stageRoot, "usr/share/pipetune/remote-editor/js/speaker-virtualizer");
+  mkdirSync(speakerData, { recursive: true });
+  writeFileSync(join(speakerData, "SADIE-II.NOTICE.txt"), "Apache License, Version 2.0\n");
+  writeFileSync(join(speakerData, "hrir-data.generated.js"), "export const HRIR = {};\n");
   for (const documentName of [
     "README.md",
     "README.daemon.md",
@@ -799,20 +803,22 @@ validate_deb_package "$2" "$3"
   for (const missing of ["usr/lib/pipetune/libavcodec-pipetune.so",
     "usr/share/doc/pipetune/ffmpeg/COPYING.LGPLv2.1",
     "usr/share/doc/pipetune/ffmpeg/ffmpeg-source.tar.xz",
-    "usr/share/doc/pipetune/ffmpeg/ConfigureFFmpeg.cmake"]) {
-    const stage = join(temporaryRoot, "missing-ffmpeg-stage");
-    const output = join(temporaryRoot, "missing-ffmpeg.deb");
+    "usr/share/doc/pipetune/ffmpeg/ConfigureFFmpeg.cmake",
+    "usr/share/pipetune/remote-editor/js/speaker-virtualizer/SADIE-II.NOTICE.txt",
+    "usr/share/pipetune/remote-editor/js/speaker-virtualizer/hrir-data.generated.js"]) {
+    const stage = join(temporaryRoot, "missing-dependency-stage");
+    const output = join(temporaryRoot, "missing-dependency.deb");
     rmSync(stage, { recursive: true, force: true });
     cpSync(goodStage, stage, { recursive: true });
     rmSync(join(stage, missing));
     assertSuccess(run(dpkgDeb, ["--root-owner-group", "--build", stage, output], process.env),
-      "could not create package with an incomplete LGPL dependency");
+      "could not create package with an incomplete dependency");
     const validation = runSourced(`
 VERSION=1.2.3
 validate_deb_package "$2" "$3"
 `, [output, canonicalHostArchitecture], process.env);
-    if (validation.status === 0) fail(`package accepted missing LGPL dependency file: ${missing}`);
-    assertIncludes(validation.stderr, missing, "validation did not identify the missing LGPL file");
+    if (validation.status === 0) fail(`package accepted missing packaged dependency file: ${missing}`);
+    assertIncludes(validation.stderr, missing, "validation did not identify the missing packaged file");
   }
   for (const dependency of ["libavformat60", "libavcodec60", "libavutil58", "libswresample4"]) {
     const stage = join(temporaryRoot, "system-ffmpeg-stage");

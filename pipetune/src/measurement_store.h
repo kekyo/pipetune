@@ -70,6 +70,14 @@ struct MeasuredImpulse {
 };
 
 /**
+ * Decodes base64 measurement data, checking padding and the alphabet.
+ * @param encoded Stored measurement samples.
+ * @param bytes Empty destination, usable only on success.
+ * @return True if the input contains a valid, nonempty byte array.
+ */
+bool decodeMeasurementBytes(std::string_view encoded, std::vector<std::uint8_t> &bytes);
+
+/**
  * Decodes a measurement backup's base64 little-endian float32 array.
  * @param encoded Stored PCM or model coefficients.
  * @param samples Empty destination, usable only on success.

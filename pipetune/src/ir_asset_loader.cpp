@@ -64,12 +64,13 @@ static assets::IrConfiguration irConfiguration(yyjson_val *parameters, float sam
 }
 
 static std::string irCacheIdentity(yyjson_val *parameters, std::string_view id,
-    std::span<const std::uint8_t> digests, float sampleRate, std::uint32_t width) {
+    std::span<const std::uint8_t> digests, float sampleRate, std::uint32_t width, bool roomTuning) {
   // This version identifies the exact app source port and native payload contract.
   // Update it when changing preparation semantics, independently of product versions.
   auto identity = std::ostringstream{};
   identity.imbue(std::locale::classic());
-  identity << "effetune:6791afdfc6f4e6c913b9f48c8189a44e29a09bde/ir-v1/ETA1" << '\0'
+  identity << (roomTuning ? "effetune:491e9007cb9d46b1c143270e821b9ba8d4460da8/room-ir-v1/ETA1" :
+                            "effetune:6791afdfc6f4e6c913b9f48c8189a44e29a09bde/ir-v1/ETA1") << '\0'
            << assetDecoderVersion() << '\0' << id << '\0' << assetSha256(digests) << '\0';
   const auto mode = jsonText(yyjson_obj_get(parameters, "cm"));
   const auto rate = jsonText(yyjson_obj_get(parameters, "cr"));
@@ -97,7 +98,7 @@ static cardio::promise<std::shared_ptr<const SharedPreparedAsset>> prepareRegist
     const std::filesystem::path &directory, yyjson_val *parameters,
     float sampleRate, std::uint32_t processingChannels,
     const AssetCacheOptions &cache, IrAssetLoadResult &loadResult, SharedPreparedAsset &owned,
-    std::string &sharingKey, cardio::cancellation cancellation) {
+    std::string &sharingKey, cardio::cancellation cancellation, bool roomTuning) {
   co_await preparationCheckpoint(cancellation);
   auto &files = loadResult.files;
   auto &diagnostics = owned.diagnostics;
@@ -121,6 +122,8 @@ static cardio::promise<std::shared_ptr<const SharedPreparedAsset>> prepareRegist
   auto *originals = yyjson_obj_get(entry, "originals");
   const auto composition = jsonText(yyjson_obj_get(entry, "composition"));
   const auto pair = composition == "pair";
+  if (roomTuning && (pair || processingChannels != 2))
+    throw std::runtime_error("expected a single stereo room response and a stereo output pair");
   const auto originalCount = pair ? 2u : 1u;
   if (jsonText(yyjson_obj_get(entry, "irId")) != id ||
       (composition != "single" && !pair) || yyjson_arr_size(originals) != originalCount)
@@ -171,7 +174,9 @@ static cardio::promise<std::shared_ptr<const SharedPreparedAsset>> prepareRegist
   if (pair && assetSha256(digestBytes).substr(0, 24) != id)
     throw std::runtime_error("IR pair ID does not match its originals");
   loadResult.snapshots.push_back({indexPath, sourceDigests.front(), indexBytes.size()});
-  const auto key = irCacheIdentity(parameters, id, digestBytes, sampleRate, processingChannels);
+  // Never reuse a trimmed, normalized IR Reverb response for a room.
+  const auto key = irCacheIdentity(roomTuning ? nullptr : parameters, id, digestBytes, sampleRate,
+                                   processingChannels, roomTuning);
   // Registry parsing and the largest PCM analysis workspace do not coexist.
   // Only owned source identities are needed after validating all originals.
   index.reset();
@@ -204,6 +209,10 @@ static cardio::promise<std::shared_ptr<const SharedPreparedAsset>> prepareRegist
     const auto bytes = std::move(encoded);
     co_await preparationCheckpoint(cancellation);
     auto source = decodeAssetAudio(bytes, 64u * 1024u * 1024u);
+    if (roomTuning) {
+      decoded.push_back(std::move(source));
+      continue;
+    }
     if (pair && source.channels.size() != 2)
       throw std::runtime_error("each true-stereo original must contain exactly two channels");
     configuration = irConfiguration(parameters, sampleRate, pair ? 4u : source.channels.size(), processingChannels);
@@ -218,7 +227,8 @@ static cardio::promise<std::shared_ptr<const SharedPreparedAsset>> prepareRegist
     for (auto &channel : audio.channels) channel.resize(frames, 0.0F);
   }
   co_await preparationCheckpoint(cancellation);
-  auto preparation = assets::prepareIr(audio, configuration,
+  auto preparation = roomTuning ? assets::prepareRoomIr(std::move(audio), static_cast<std::uint32_t>(sampleRate)) :
+      assets::prepareIr(audio, configuration,
       {.directCut = yyjson_get_bool(yyjson_obj_get(parameters, "dc")),
        .cutOffsetMs = irNumber(parameters, "co", 0),
        .decayPercent = irNumber(parameters, "dt", 100),
@@ -249,7 +259,8 @@ static cardio::promise<std::shared_ptr<const SharedPreparedAsset>> prepareRegist
 cardio::promise<IrAssetLoadResult> loadIrAssetAsync(
     const std::filesystem::path &directory, yyjson_val *parameters,
     float sampleRate, std::uint32_t processingChannels,
-    const AssetCacheOptions &cache, cardio::cancellation cancellation, std::uint64_t maximumMemoryBytes) {
+    const AssetCacheOptions &cache, cardio::cancellation cancellation, std::uint64_t maximumMemoryBytes,
+    bool roomTuning) {
   auto result = IrAssetLoadResult{};
   try {
     auto &pool = assetPreparationPool();
@@ -259,7 +270,7 @@ cardio::promise<IrAssetLoadResult> loadIrAssetAsync(
     auto owned = std::make_shared<SharedPreparedAsset>();
     auto key = std::string{};
     result.prepared = std::move(co_await prepareRegisteredIr(directory, parameters, sampleRate, processingChannels,
-        cache, result, *owned, key, cancellation));
+        cache, result, *owned, key, cancellation, roomTuning));
     if (!result.prepared) {
       // All source, decoder and coefficient temporaries are gone before reducing
       // the reservation to the allocation retained by the immutable result.
@@ -270,7 +281,7 @@ cardio::promise<IrAssetLoadResult> loadIrAssetAsync(
     }
   } catch (const cardio::canceled_exception &) { throw; }
   catch (const std::exception &error) {
-    result.error = std::string("IR Reverb: ") + error.what();
+    result.error = std::string(roomTuning ? "Room Tuning Reverb: " : "IR Reverb: ") + error.what();
   }
   co_return result;
 }

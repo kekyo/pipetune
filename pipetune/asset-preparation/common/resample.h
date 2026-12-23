@@ -24,5 +24,17 @@ namespace pipetune::assets {
 std::vector<float> resampleMeasurement(std::span<const float> input, std::uint32_t sourceRate,
                                      std::uint32_t targetRate, std::uint32_t radius);
 
+/**
+ * Resamples a synthesized double-precision response before rounding to float.
+ * @param input Nonempty filter coefficients.
+ * @param sourceRate Original sample rate in hertz.
+ * @param targetRate Playback rate in hertz.
+ * @param radius Kernel radius or zero for the measurement default.
+ * @return Converted float32 coefficients.
+ * @throws std::invalid_argument Empty input or zero sample rate.
+ */
+std::vector<float> resampleMeasurement(std::span<const double> input, std::uint32_t sourceRate,
+                                       std::uint32_t targetRate, std::uint32_t radius);
+
 } // namespace pipetune::assets
 #endif

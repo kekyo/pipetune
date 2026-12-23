@@ -569,6 +569,25 @@ static bool testTubeSimulator25Models(const std::filesystem::path &directory) {
   return true;
 }
 
+static bool testCassetteFlutterRange(const std::filesystem::path &directory) {
+  auto renders = std::array<std::vector<float>, 2>{};
+  for (auto i = 0u; i < renders.size(); ++i) {
+    const auto path = writePreset(directory, "flutter.effetune_preset",
+        R"([{"nm":"Cassette Artifacts","wf":)" + std::to_string(i == 0 ? 1 : 3) + "}]");
+    const auto result = pipetune::loadDspPipeline(path, {48000, 2, 256});
+    if (!check(result.pipeline != nullptr, result.error)) return false;
+    renders[i].resize(32 * 512);
+    for (auto block = 0u; block < 32; ++block) {
+      auto audio = std::span(renders[i]).subspan(block * 512, 512);
+      for (auto frame = 0u; frame < 256; ++frame)
+        audio[frame] = audio[frame + 256] = 0.2F * std::sin((block * 256 + frame) * 0.1F);
+      if (!check(result.pipeline->process(audio, 2, 256, block * 256 / 48000.0) == pipetune::ProcessStatus::ok,
+                 "Cassette must render the selected wow/flutter depth")) return false;
+    }
+  }
+  return check(renders[0] != renders[1], "3% flutter must sound different from 1%");
+}
+
 static bool testTubeSimulatorLatency(const std::filesystem::path &directory) {
   const auto path = writePreset(
       directory, "tube-simulator.effetune_preset",
@@ -785,6 +804,7 @@ static bool testEffeTune27Multichannel(
   const auto panelPath = writePreset(
       directory, "effetune-2.7-panel.effetune_preset",
       R"json({"pipeline":[{"name":"MultiChannel Panel","enabled":true,"parameters":{
+        "p":[true,false],
         "m":[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,true]
       },"channel":"A"}]})json");
   const auto panel = pipetune::loadDspPipeline(
@@ -803,13 +823,13 @@ static bool testEffeTune27Multichannel(
     return false;
   }
   for (auto channel = std::uint32_t{0}; channel < channelCount; ++channel) {
-    const auto expected = channel == 15u ? 0.0F : 1.0F;
+    const auto expected = channel == 15u ? 0.0F : channel == 0u ? -1.0F : 1.0F;
     const auto samples = std::span<const float>(panelSamples).subspan(
         channel * frameCount, frameCount);
     if (!check(std::ranges::all_of(samples, [expected](float sample) {
                  return sample == expected;
                }),
-               "Multi Channel Panel must apply channel 16 parameters")) {
+               "MultiChannel Panel must invert only channel 1 and mute channel 16")) {
       return false;
     }
   }
@@ -1510,6 +1530,50 @@ static bool testJustIntonationSelection(const std::filesystem::path &directory) 
       "mono supports the default pair but not an explicit single channel");
 }
 
+static bool testModeSwapAndSwing(const std::filesystem::path &directory) {
+  for (const auto name : {std::string_view("Mode Swap"), std::string_view("Swing")}) {
+    const bool swing = name == "Swing";
+    for (const auto rate : {32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000}) {
+      const auto path = writePreset(directory, "timing.effetune_preset",
+          R"([{"nm":"Volume","vl":-6},{"nm":")" + std::string(name) +
+          R"(","ch":"34","am4":0,"am8":0,"am16":0}])");
+      auto loaded = pipetune::loadDspPipeline(path, {static_cast<float>(rate), 2, 128, true});
+      if (!check(loaded.pipeline != nullptr, loaded.error)) return false;
+      const auto supported = rate != 32000 && (!swing || rate <= 192000);
+      const auto latency = loaded.pipeline->latencyFrames();
+      if (!check(loaded.pipeline->maxChannels() == (supported ? 4u : 2u) &&
+                 loaded.pipeline->activePluginCount() == (supported ? 2u : 1u) &&
+                 loaded.warnings.size() == (supported ? 0u : 1u) &&
+                 (supported ? latency > 0 : latency == 0), "only available stages should affect width and latency"))
+        return false;
+      if (!supported) {
+        auto pcm = std::array{1.0F, -1.0F};
+        if (!check(loaded.pipeline->process(pcm, 2, 1, 0) == pipetune::ProcessStatus::ok &&
+                   approximately(pcm[0], std::pow(10.0F, -6.0F / 20)) && approximately(pcm[1], -pcm[0]),
+                   "unsupported timing effects must preserve the preceding gain")) return false;
+        loaded = pipetune::rebuildDspPipeline(*loaded.pipeline, {48000, 2, 128, true});
+        if (!check(loaded.pipeline && loaded.warnings.empty() && loaded.pipeline->maxChannels() == 4 &&
+                   loaded.pipeline->latencyFrames() == (swing ? 13440u : 11264u),
+                   "return to 48 kHz must restore the selected pair")) return false;
+      }
+    }
+  }
+  for (const auto *selection : {"All", "1", "56"}) {
+    const auto preset = writePreset(directory, "mode-swap.effetune_preset",
+        std::string(R"([{"nm":"Volume","vl":-6},{"nm":"Mode Swap","ch":")") + selection + R"("}])");
+    const auto loaded = pipetune::loadDspPipeline(preset, {48000, 4, 128});
+    auto pcm = std::array{1.0F, -1.0F, 0.F, 0.F};
+    if (!check(loaded.pipeline && loaded.warnings.size() == 1 && loaded.pipeline->latencyFrames() == 0 &&
+               loaded.pipeline->process(pcm, 4, 1, 0) == pipetune::ProcessStatus::ok &&
+               approximately(pcm[0], std::pow(10.0F, -6.0F / 20)), "Mode Swap must bypass unavailable pairs without delay"))
+      return false;
+  }
+  const auto mono = pipetune::loadDspPipeline(writePreset(directory, "mono-mode.effetune_preset",
+      R"([{"nm":"Mode Swap"}])"), {48000, 1, 128});
+  return check(mono.pipeline && mono.warnings.empty() && mono.pipeline->latencyFrames() == 11264,
+               "Mode Swap must support the default channel selection on mono input");
+}
+
 static bool testJustIntonationRateChanges(const std::filesystem::path &directory) {
   const auto path = writePreset(directory, "rates.effetune_preset", R"({"pipeline":[
     {"name":"Volume","parameters":{"vl":-6}},
@@ -1665,7 +1729,7 @@ int main() {
   const auto memory = testSfzFixedPreparationBudget(directory);
   const auto selection = testJustIntonationSelection(directory);
   const auto rates = testJustIntonationRateChanges(directory);
-  const auto passed = selection && rates && testJustIntonationAudio(directory) &&
+  const auto passed = selection && rates && testModeSwapAndSwing(directory) && testJustIntonationAudio(directory) &&
       memory && midi && testLiveAudioMarkers(directory) && effects212 && analog && testPresetEntries(directory) && attack && bass && bassWidth && visualizers &&
       testFirCrossoverRouting(directory) && testFirCrossoverBands(directory) &&
       testEffeTune210Pipeline(directory) && testSpatialMapper(directory) && testTvAudioSimulator(directory) &&
@@ -1673,6 +1737,7 @@ int main() {
       testLegacyPreset(directory) && testEffeTune26Pipeline(directory) &&
       testGeneratedAssetDsp(directory) &&
       testTubeSimulator25Models(directory) &&
+      testCassetteFlutterRange(directory) &&
       testTubeSimulatorLatency(directory) &&
       testChannelLatencyCompensation(directory) &&
       testBalanceChannelPairs(directory) &&

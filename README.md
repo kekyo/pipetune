@@ -30,7 +30,12 @@ you can then immediately apply them in PipeTune to apply effects to all Linux so
 - You can load EffeTune preset files to apply a DSP pipeline to the audio output of the entire Linux system.
 - Loads standard and legacy EffeTune preset files with the `.effetune_preset` extension
   and applies the DSP pipeline to desktop audio.
-- Uses the native EffeTune 2.22.0 DSP engine.
+- Uses the native EffeTune 2.23.0 DSP engine.
+- [Mode Swap](docs/en/details.md#mode-swap) switches between major and minor. [Swing](docs/en/details.md#swing) shifts notes between beats.
+  At 48 kHz, they add about 235 ms and 280 ms of latency respectively.
+- [Room Tuning Reverb](docs/en/details.md#room-tuning-reverb) reproduces the sound of a room designed in EffeTune.
+  The playback PC needs both the preset and the room's impulse response (IR).
+- [Speaker Virtualizer](docs/en/details.md#speaker-virtualizer) reproduces a stereo speaker pair over headphones using the included measurements.
 - [FIR Crossover](docs/en/details.md#fir-crossover) supports filters as short as 512 taps.
   Shorter filters reduce latency in linear phase mode.
 - Adjusting only the crossover frequencies in [Channel Divider](docs/en/details.md#channel-divider)
@@ -641,7 +646,11 @@ Gain, EQ and master bypass affect both desktop audio and network playback. The p
 
 To start the same listener from the command line, run `pipetune remote enable 192.168.1.20`, substituting the IPv4 address of the playback PC.
 
-Use `pipetune remote link` to show the link again. `pipetune remote rotate` disconnects paired devices and issues a new link. `pipetune remote disable` closes the listener. Live edits stay in memory, and the source preset retains its saved settings.
+Use `pipetune remote link` to show the link again. `pipetune remote rotate` disconnects paired devices and issues a new link. `pipetune remote disable` closes the listener. Live edits stay in memory until you save a preset in the remote editor.
+
+The editor saves presets on the playback PC in `$XDG_CONFIG_HOME/pipetune/remote-presets.json`
+or `~/.config/pipetune/remote-presets.json` if `XDG_CONFIG_HOME` is unset.
+The remote editor gives your saved copy priority over an EffeTune preset with the same name. The original stays unchanged.
 
 Use HTTP on a trusted LAN. To serve HTTPS, select Use HTTPS and choose the PEM certificate and private key files before turning the switch on. From the command line, run `pipetune remote enable 192.168.1.20 47300 /path/to/cert.pem /path/to/key.pem` with a certificate valid for that IP address and trusted by each client.
 

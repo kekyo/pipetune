@@ -7,6 +7,7 @@
 #define PIPETUNE_GENERATED_FIR_ASSET_H
 
 #include "prepared_dsp_asset.h"
+#include "ir_asset_loader.h"
 
 #include <yyjson.h>
 
@@ -21,6 +22,18 @@ struct DspBackendApi;
 struct CrosstalkMeasurements;
 struct BassManagementConfig;
 
+
+/**
+ * Prepares or reuses the four responses for a supported stereo pair.
+ * @param parameters Preset settings retained until completion.
+ * @param sampleRate Supported playback rate in Hz.
+ * @param cache Prepared filter storage, retained by the caller.
+ * @param cancellation Superseded edit or shutdown notification.
+ * @param maximumMemoryBytes Combined process asset limit.
+ * @return The prepared filters and their cache or preparation diagnostics.
+ */
+cardio::promise<IrAssetLoadResult> loadVirtualSpeakersAsync(yyjson_val *parameters, std::uint32_t sampleRate,
+    const AssetCacheOptions &cache, cardio::cancellation cancellation, std::uint64_t maximumMemoryBytes);
 
 PreparedDspAsset designCrosstalkAsset(const CrosstalkMeasurements &measurements,
                                       yyjson_val *parameters, float sampleRate,
