@@ -570,25 +570,22 @@ static bool testTubeSimulator25Models(const std::filesystem::path &directory) {
 }
 
 static bool testCassetteFlutterRange(const std::filesystem::path &directory) {
-  auto previous = std::vector<float>{};
-  for (const auto amount : {1, 3}) {
+  auto renders = std::array<std::vector<float>, 2>{};
+  for (auto i = 0u; i < renders.size(); ++i) {
     const auto path = writePreset(directory, "flutter.effetune_preset",
-        R"([{"nm":"Cassette Artifacts","wf":)" + std::to_string(amount) + "}]");
+        R"([{"nm":"Cassette Artifacts","wf":)" + std::to_string(i == 0 ? 1 : 3) + "}]");
     const auto result = pipetune::loadDspPipeline(path, {48000, 2, 256});
     if (!check(result.pipeline != nullptr, result.error)) return false;
-    auto output = std::vector<float>{};
-    for (auto block = 0; block < 32; ++block) {
-      auto audio = std::array<float, 512>{};
-      for (auto i = 0; i < 256; ++i)
-        audio[i] = audio[i + 256] = 0.2F * std::sin((block * 256 + i) * 0.1F);
+    renders[i].resize(32 * 512);
+    for (auto block = 0u; block < 32; ++block) {
+      auto audio = std::span(renders[i]).subspan(block * 512, 512);
+      for (auto frame = 0u; frame < 256; ++frame)
+        audio[frame] = audio[frame + 256] = 0.2F * std::sin((block * 256 + frame) * 0.1F);
       if (!check(result.pipeline->process(audio, 2, 256, block * 256 / 48000.0) == pipetune::ProcessStatus::ok,
                  "Cassette must render the selected wow/flutter depth")) return false;
-      output.insert(output.end(), audio.begin(), audio.end());
     }
-    if (!previous.empty() && !check(output != previous, "3% flutter must sound different from 1%")) return false;
-    previous = std::move(output);
   }
-  return true;
+  return check(renders[0] != renders[1], "3% flutter must sound different from 1%");
 }
 
 static bool testTubeSimulatorLatency(const std::filesystem::path &directory) {
