@@ -484,10 +484,23 @@ static const char *unsupportedHostPluginReason(std::string_view typeName) {
   return nullptr;
 }
 
-static const char *justIntonationBypassReason(float sampleRate, std::int8_t channelSpec,
-                                              std::uint32_t maxChannels) {
-  if (sampleRate != 48000 && sampleRate != 96000)
-    return "requires a DSP sample rate of 48 or 96 kHz";
+static bool supportsTimedToggle(std::string_view name) {
+  return name == "Just Intonation" || name == "Mode Swap" || name == "Swing";
+}
+
+static const char *formatBypassReason(std::string_view name, float sampleRate,
+                                      std::int8_t channelSpec, std::uint32_t maxChannels) {
+  if (name == "Just Intonation") {
+    if (sampleRate != 48000 && sampleRate != 96000)
+      return "requires a DSP sample rate of 48 or 96 kHz";
+  } else if (name == "Mode Swap" || name == "Swing") {
+    constexpr std::array rates{44100, 48000, 88200, 96000, 176400, 192000};
+    if (std::ranges::find(rates, sampleRate) == rates.end() &&
+        !(name == "Mode Swap" && (sampleRate == 352800 || sampleRate == 384000)))
+      return name == "Mode Swap" ? "requires 44.1 or 48 kHz, or their 2x, 4x or 8x rates" :
+                                   "requires 44.1 or 48 kHz, or their 2x or 4x rates";
+    if (name == "Swing") return nullptr;
+  } else return nullptr;
   // The default pair also selects the sole channel on a mono bus. Explicit
   // single channels and All do not select a stereo pair, even on a stereo bus.
   if (channelSpec != -1 && (channelSpec < 16 || channelSpecWidth(channelSpec) > maxChannels))
@@ -523,8 +536,7 @@ static PresetChannelLayout inferPresetChannelLayout(yyjson_val *pipelineValue, f
     auto channelSpec = std::int8_t{-1};
     if (!parseBus(node.inputBus, inputBus) || !parseBus(node.outputBus, outputBus) ||
         !parseChannel(node.channel, channelSpec)) continue;
-    if (definition->typeName == "JustIntonationPlugin" &&
-        justIntonationBypassReason(sampleRate, channelSpec, 16u)) continue;
+    if (formatBypassReason(node.name, sampleRate, channelSpec, 16u)) continue;
     auto packed = packDspParameters(*definition, node.parameters);
     if (!packed.error.empty()) continue;
     auto item = LayoutNode{.name = node.name, .typeName = definition->typeName, .channelSpec = channelSpec,
@@ -694,7 +706,7 @@ static bool isHostedPlugin(std::string_view name) {
 }
 
 bool canRetainBypassedEffect(std::string_view name) {
-  return name == "Just Intonation" || isHostedPlugin(name);
+  return supportsTimedToggle(name) || isHostedPlugin(name);
 }
 
 bool acceptsRemoteEffect(std::string_view name) {
@@ -1048,7 +1060,7 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
 
   auto warnings = std::vector<PipelineWarning>();
   auto activeNodes = std::vector<ActiveNode>();
-  auto disabledTuners = std::vector<std::size_t>();
+  auto disabledTimedEffects = std::vector<std::pair<std::size_t, std::string_view>>{};
   auto cachedAssetCount = std::size_t{0};
   auto preparedAssets = std::vector<std::shared_ptr<const SharedPreparedAsset>>{};
   auto sourceSnapshots = std::vector<AssetFileSnapshot>{};
@@ -1092,15 +1104,15 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
     }
     if (!node.enabled || (insideSection && !sectionEnabled)) {
       entry.state = PresetEntryState::off;
-      if (!edit && sectionEnabled && definition->typeName == "JustIntonationPlugin") {
+      if (!edit && sectionEnabled && supportsTimedToggle(node.name)) {
         auto route = ActiveNode{};
         route.enabled = false;
         if (parseBus(node.inputBus, route.inputBus) && parseBus(node.outputBus, route.outputBus) &&
             parseChannel(node.channel, route.channelSpec) &&
-            !justIntonationBypassReason(options.sampleRate, route.channelSpec, options.maxChannels)) {
+            !formatBypassReason(node.name, options.sampleRate, route.channelSpec, options.maxChannels)) {
           if (options.maxChannels == 1u) route.channelSpec = 0;
           implementation->records[index].route = route;
-          disabledTuners.push_back(index);
+          disabledTimedEffects.emplace_back(index, definition->typeName);
         }
       }
       continue;
@@ -1162,11 +1174,9 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
       co_return fail(nodeError(index, "has an unsupported channel selection"),
                        std::move(warnings));
     }
-    if (definition->typeName == "JustIntonationPlugin") {
-      if (const auto *reason = justIntonationBypassReason(options.sampleRate, channelSpec, options.maxChannels)) {
-        warnings.push_back({.nodeIndex = index, .pluginName = std::string(node.name), .reason = reason});
-        continue;
-      }
+    if (const auto *reason = formatBypassReason(node.name, options.sampleRate, channelSpec, options.maxChannels)) {
+      warnings.push_back({.nodeIndex = index, .pluginName = std::string(node.name), .reason = reason});
+      continue;
     }
     if (activeNodes.size() >= kMaximumInstances) {
       co_return fail("preset exceeds the native limit of 96 active DSP nodes",
@@ -1445,10 +1455,10 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
     // A first enable must not replace unrelated delay lines. Allocate only
     // after the active kernels have their slots and before audio starts.
     // Off stages are absent from the initial descriptor and latency count.
-    for (const auto index : disabledTuners) {
+    for (const auto &[index, type] : disabledTimedEffects) {
       co_await preparationCheckpoint(cancellation);
       auto &record = implementation->records[index];
-      record.route.instance = api.instanceCreate(implementation->engine, "JustIntonationPlugin");
+      record.route.instance = api.instanceCreate(implementation->engine, type.data());
       if (!record.route.instance) break;
       record.parameterIndex = index;
     }
@@ -1522,7 +1532,8 @@ bool DspPipelineEdit::Data::prepareLatencyEdit(yyjson_val *before, yyjson_val *a
   if (!route.instance) return false;
   auto *oldNode = yyjson_arr_get(before, index), *newNode = yyjson_arr_get(after, index);
   auto *name = yyjson_obj_get(newNode, "nm");
-  if (!yyjson_equals_str(name, "MD Simulator") && !yyjson_equals_str(name, "Just Intonation")) return false;
+  if (!yyjson_is_str(name) || (!yyjson_equals_str(name, "MD Simulator") &&
+                                !supportsTimedToggle(yyjson_get_str(name)))) return false;
   for (const auto *key : {"nm", "ch", "ib", "ob"}) {
     auto *left = yyjson_obj_get(oldNode, key), *right = yyjson_obj_get(newNode, key);
     if (left != right && (!left || !right || !yyjson_equals(left, right))) return false;
