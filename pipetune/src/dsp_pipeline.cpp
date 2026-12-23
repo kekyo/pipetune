@@ -493,13 +493,14 @@ static const char *formatBypassReason(std::string_view name, float sampleRate,
   if (name == "Just Intonation") {
     if (sampleRate != 48000 && sampleRate != 96000)
       return "requires a DSP sample rate of 48 or 96 kHz";
-  } else if (name == "Mode Swap" || name == "Swing") {
+  } else if (name == "Mode Swap" || name == "Swing" || name == "Speaker Virtualizer") {
     constexpr std::array rates{44100, 48000, 88200, 96000, 176400, 192000};
     if (std::ranges::find(rates, sampleRate) == rates.end() &&
         !(name == "Mode Swap" && (sampleRate == 352800 || sampleRate == 384000)))
       return name == "Mode Swap" ? "requires 44.1 or 48 kHz, or their 2x, 4x or 8x rates" :
                                    "requires 44.1 or 48 kHz, or their 2x or 4x rates";
     if (name == "Swing") return nullptr;
+    if (name == "Speaker Virtualizer" && maxChannels < 2) return "requires an available stereo pair";
   } else if (name == "Room Tuning Reverb") {
     if (maxChannels < 2) return "requires an available stereo pair";
   } else return nullptr;
@@ -513,7 +514,7 @@ static const char *formatBypassReason(std::string_view name, float sampleRate,
 static bool supportsPreparedAsset(std::string_view name) {
   return supportsGeneratedFirAsset(name) || name == "IR Reverb" || name == "Room Tuning Reverb" ||
       name == "Bass Management" || name == "Room EQ" || name == "Crosstalk Cancellation" ||
-      name == "Distortion Correction" || name == "SoundFont Note Player";
+      name == "Distortion Correction" || name == "SoundFont Note Player" || name == "Speaker Virtualizer";
 }
 
 static PresetChannelLayout inferPresetChannelLayout(yyjson_val *pipelineValue, float sampleRate) {
@@ -711,7 +712,8 @@ static bool isHostedPlugin(std::string_view name) {
 }
 
 bool canRetainBypassedEffect(std::string_view name) {
-  return supportsTimedToggle(name) || isHostedPlugin(name) || name == "Room Tuning Reverb";
+  return supportsTimedToggle(name) || isHostedPlugin(name) || name == "Room Tuning Reverb" ||
+      name == "Speaker Virtualizer";
 }
 
 bool acceptsRemoteEffect(std::string_view name) {
@@ -1154,6 +1156,7 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
         if (std::ranges::find(measured.files, snapshot.path) != measured.files.end()) sourceSnapshots.push_back(snapshot);
     }
     const auto bassManagement = node.name == "Bass Management";
+    const auto virtualizer = node.name == "Speaker Virtualizer";
     const auto roomTuning = node.name == "Room Tuning Reverb";
     const auto irReverb = roomTuning || node.name == "IR Reverb";
     const auto sfzPlayer = definition->typeName == "SFZNotePlayerPlugin";
@@ -1212,7 +1215,7 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
     auto ownedAsset = PreparedDspAsset{};
     auto sharedAsset = std::shared_ptr<const SharedPreparedAsset>{};
     if (generatedAssetDsp) {
-      if (!irReverb && !sfzPlayer && !roomEq && !speakerCorrection) {
+      if (!virtualizer && !irReverb && !sfzPlayer && !roomEq && !speakerCorrection) {
         try { generatedMemory = AssetMemoryReservation(512ull * 1024 * 1024, context.assetMemoryBytes); }
         catch (const std::exception &error) { co_return fail(nodeError(index, error.what()), std::move(warnings)); }
       }
@@ -1231,7 +1234,7 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
         if (loaded.snapshot) sourceSnapshots.push_back(std::move(*loaded.snapshot));
         if (loaded.checkedVolume) replacePackedParameter(packed, "dv", *loaded.checkedVolume);
         ownedAsset = std::move(loaded.asset);
-      } else if (irReverb || sfzPlayer || roomEq) {
+      } else if (virtualizer || irReverb || sfzPlayer || roomEq) {
         const auto collect = [&](auto &loaded) {
           if (loaded.cacheHit) ++cachedAssetCount;
           for (const auto &file : loaded.files) addFile(file);
@@ -1240,7 +1243,11 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
           return loaded.error;
         };
         auto error = std::string{};
-        if (irReverb) {
+        if (virtualizer) {
+          auto loaded = std::move(co_await loadVirtualSpeakersAsync(node.parameters,
+              static_cast<std::uint32_t>(options.sampleRate), context.assetCache, cancellation, context.assetMemoryBytes));
+          error = collect(loaded);
+        } else if (irReverb) {
           // Room Tuning stores the geometry in its IR. Its routing, head
           // partition and rate selection are fixed by the room plug-in.
           if (roomTuning && (!replacePackedParameter(packed, "cm", 2) ||
@@ -1420,7 +1427,7 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
                                              "native DSP rejected the generated FIR asset"),
             std::move(warnings));
       }
-      if (irReverb || sfzPlayer || roomEq || speakerCorrection || node.name == "Headphone EQ") {
+      if (virtualizer || irReverb || sfzPlayer || roomEq || speakerCorrection || node.name == "Headphone EQ") {
         const auto width = sfzPlayer ? selectedProcessingChannels(channelSpec, options.maxChannels) :
                                       generatedAsset.info.processing_channels;
         auto silence = std::vector<float>(std::size_t{width} * options.maxFrames);

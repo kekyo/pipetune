@@ -15,12 +15,6 @@
 
 namespace pipetune {
 
-std::filesystem::path remoteEditorDirectory() {
-  const auto directory = std::filesystem::read_symlink("/proc/self/exe").parent_path();
-  return directory == PIPETUNE_BUILD_BIN ? std::filesystem::path(PIPETUNE_BUILD_EDITOR) :
-      (directory / PIPETUNE_INSTALLED_EDITOR).lexically_normal();
-}
-
 using Document = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>;
 static Document parse(std::string_view json) {
   return Document(yyjson_read(json.data(), json.size(), 0), yyjson_doc_free);

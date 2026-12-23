@@ -82,10 +82,10 @@ std::vector<double> smooth(std::span<const double> frequencies,
   return output;
 }
 
-std::vector<double> minimumPhase(std::span<const double> magnitudes) {
+std::vector<double> minimumPhase(std::span<const double> magnitudes, double floor) {
   auto spectrum = Spectrum{std::vector<double>(magnitudes.size()), std::vector<double>(magnitudes.size())};
   for (auto index = std::size_t{0}; index < magnitudes.size(); ++index)
-    spectrum.real[index] = std::log(std::max(1e-8, magnitudes[index]));
+    spectrum.real[index] = std::log(std::max(floor, magnitudes[index]));
   auto cepstrum = inverseRealTransform(spectrum);
   const auto half = cepstrum.size() / 2;
   for (auto index = std::size_t{1}; index < half; ++index) cepstrum[index] *= 2;

@@ -8,6 +8,9 @@
 #include "dsp_backend_loader.h"
 #include "bass_management_config.h"
 #include "crosstalk_fir.h"
+#include "asset_cache.h"
+#include "remote_editor.h"
+#include "speaker_virtualizer.h"
 #include "room-eq/design.h"
 
 #include <algorithm>
@@ -19,6 +22,8 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <locale>
+#include <sstream>
 #include <numbers>
 #include <span>
 #include <string>
@@ -1287,6 +1292,62 @@ static PreparedDspAsset designGroupDelayPeq(
       std::span<const GeneratedFirPath>{}, processingChannels, 0u,
       assetHeadBlock(parameters)));
   return result;
+}
+
+static unsigned speakerAngle(yyjson_val *parameters) {
+  const auto value = assetNumber(parameters, "sa", 0, 180, 0);
+  const auto text = assetString(parameters, "sa", "");
+  for (const auto angle : {20u, 30u, 40u, 50u, 60u})
+    if (value == angle || text == std::to_string(angle)) return angle;
+  return 30;
+}
+
+cardio::promise<IrAssetLoadResult> loadVirtualSpeakersAsync(yyjson_val *parameters, std::uint32_t sampleRate,
+    const AssetCacheOptions &cache, cardio::cancellation cancellation, std::uint64_t maximumMemoryBytes) {
+  auto result = IrAssetLoadResult{};
+  try {
+    const auto config = VirtualSpeakerSettings{sampleRate, assetString(parameters, "hd", "ku100"),
+        speakerAngle(parameters), assetNumber(parameters, "hs", 80, 120, 100),
+        assetNumber(parameters, "tc", 0, 100, 50), assetNumber(parameters, "rm", 0, 100, 0),
+        assetNumber(parameters, "rd", 100, 500, 250),
+        static_cast<unsigned>(std::round(160.0 * sampleRate / 48000))};
+    const auto headBlock = assetHeadBlock(parameters);
+    auto &pool = assetPreparationPool();
+    const auto lock = std::move(co_await pool.mutex.lock(cancellation));
+    auto memory = AssetMemoryReservation(64ull * 1024 * 1024, maximumMemoryBytes);
+    const auto file = remoteEditorDirectory() / "js/speaker-virtualizer/hrir-data.generated.js";
+    const auto data = std::move(co_await readAssetFile(file, 1024 * 1024, cancellation));
+    // Strength and output gain are applied by the DSP after convolution.
+    auto identity = std::ostringstream{};
+    identity.imbue(std::locale::classic());
+    identity << "speaker-virtualizer/491e9007/ETA1/" << assetSha256(data) << '/' << sampleRate << '/' << headBlock
+             << '/' << config.angle << std::hexfloat << '/' << config.size << '/' << config.tone
+             << '/' << config.room << '/' << config.decay << '/' << config.head;
+    const auto text = identity.str();
+    const auto key = assetSha256({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()});
+    auto owned = std::make_shared<SharedPreparedAsset>();
+    auto cached = std::move(co_await readAssetCache(cache, key, kAssetCapacity, cancellation));
+    if (cached) {
+      result.cacheHit = true;
+      owned->asset = std::move(cached->asset);
+      owned->cachePin = std::move(cached->pin);
+    } else {
+      const auto channels = std::move(co_await designVirtualSpeakers(config, data, cancellation));
+      owned->asset.filterDelaySamples = config.delay;
+      if (!buildGeneratedFirPayload(owned->asset, channels, sampleRate, 3u, {}, 2u, 0u, headBlock))
+        throw std::runtime_error(owned->asset.error);
+      auto saved = std::move(co_await writeAssetCache(cache, key, owned->asset, owned->diagnostics, cancellation));
+      owned->cachePin = std::move(saved.pin);
+      if (!saved.error.empty()) owned->diagnostics.push_back("Could not cache virtual speakers: " + saved.error);
+    }
+    memory.shrink(owned->asset.payload.capacity());
+    owned->memory = std::move(memory);
+    result.prepared = std::move(owned);
+  } catch (const cardio::canceled_exception &) { throw; }
+  catch (const std::exception &error) {
+    result.error = std::string("Speaker Virtualizer: ") + error.what();
+  }
+  co_return result;
 }
 
 PreparedDspAsset designCrosstalkAsset(const CrosstalkMeasurements &measurements,

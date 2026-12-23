@@ -121,6 +121,37 @@ static std::filesystem::path writeSharedIrPreset(const std::filesystem::path &di
   return preset;
 }
 
+static bool testVirtualSpeakerChanges(const std::filesystem::path &directory) {
+  const auto path = directory / "virtual.effetune_preset";
+  const auto options = pipetune::PipelineBuildOptions{48000, 2, 128};
+  std::ofstream(path) << R"([{"nm":"Speaker Virtualizer","hd":"ku100"}])";
+  auto initial = pipetune::loadDspPipeline(path, options);
+  if (!check(initial.pipeline && initial.pipeline->latencyFrames() == 288, "prepare virtual speakers")) return false;
+  auto slot = pipetune::DspPipelineSlot(std::move(initial.pipeline));
+  for (auto angle : {40, 20, 60}) {
+    std::ofstream(path) << R"([{"nm":"Speaker Virtualizer","hd":"kemar","rm":35,"lt":"256","sa":)" << angle << "}]";
+    auto edit = pipetune::DspPipelineEdit(slot);
+    if (!check(pipetune::runPreparation<bool>([&] { return edit.prepare({}, path, {}); }) &&
+               edit.commit(slot, {}, {}) && slot.activeLatencyFrames() == 416,
+               "each change must update the virtual speakers and their latency")) return false;
+  }
+  const auto fresh = pipetune::loadDspPipeline(path, options);
+  if (!check(fresh.pipeline && fresh.pipeline->latencyFrames() == 416, "reload the latest speaker settings")) return false;
+  auto peak = 0.0F;
+  for (unsigned n = 0; n < 512; ++n) {
+    auto block = std::array<float, 256>{};
+    if (n == 384) block[0] = 1;
+    auto reference = block;
+    if (slot.process(block, 2, 128, n / 375.0) != pipetune::ProcessStatus::ok ||
+        fresh.pipeline->process(reference, 2, 128, n / 375.0) != pipetune::ProcessStatus::ok) return false;
+    for (std::size_t i = 0; i < block.size(); ++i) {
+      peak = std::max(peak, std::abs(block[i]));
+      if (!check(std::abs(block[i] - reference[i]) < 0.0002F, "last edit must match fresh playback")) return false;
+    }
+  }
+  return check(peak > 0.01F, "updated responses must be audible");
+}
+
 static bool testRoomTuningReload(const std::filesystem::path &directory) {
   const auto path = writeSharedIrPreset(directory, 2);
   auto source = std::filesystem::path{};
@@ -937,7 +968,7 @@ int main(int argc, char **argv) {
   const auto dependencies = testFailedDependencies(directory);
   const auto publication = testPublishedDiagnostics();
   const auto sharing = testSharedPreparation(directory) && testIrEditPreservesTail(directory / "edit") &&
-      testRoomTuningReload(directory / "room-reload") &&
+      testRoomTuningReload(directory / "room-reload") && testVirtualSpeakerChanges(directory) &&
       testLiveCompensation(directory / "latency") && testInterruptedEdits(directory / "interrupt");
   const auto sfzSharing = testSharedSfzPreparation(directory);
   const auto reservations = testCombinedReservations() && testFilterEdits(directory / "filters");

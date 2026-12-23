@@ -38,9 +38,10 @@ std::vector<double> smooth(std::span<const double> frequencies,
 /**
  * Derives minimum phase by real-cepstrum factorization.
  * @param magnitudes DC-through-Nyquist nonnegative magnitudes.
+ * @param floor Smallest linear magnitude passed to the logarithm.
  * @return Phase at every input bin, in radians.
  */
-std::vector<double> minimumPhase(std::span<const double> magnitudes);
+std::vector<double> minimumPhase(std::span<const double> magnitudes, double floor = 1e-8);
 
 /** Realized FIR and its measured numerical agreement with the requested spectrum. */
 struct RenderedFilter {

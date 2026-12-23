@@ -4,6 +4,7 @@
  * https://github.com/kekyo/pipetune/
  */
 #include "asset_file.h"
+#include "remote_editor.h"
 
 #include <array>
 #include <algorithm>
@@ -12,6 +13,14 @@
 #include <stdexcept>
 
 namespace pipetune {
+
+std::filesystem::path remoteEditorDirectory() {
+  const auto directory = std::filesystem::read_symlink("/proc/self/exe").parent_path();
+  const auto build = std::filesystem::path(PIPETUNE_BUILD_EDITOR);
+  // The CLI and the component test drivers have different build directories.
+  if (directory == PIPETUNE_BUILD_BIN || directory == build.parent_path()) return build;
+  return (directory / PIPETUNE_INSTALLED_EDITOR).lexically_normal();
+}
 
 template <typename T>
 using GioObject = std::unique_ptr<T, decltype(&g_object_unref)>;

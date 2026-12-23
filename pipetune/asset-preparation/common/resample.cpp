@@ -31,7 +31,8 @@ struct PhaseWeights {
   std::vector<double> weights;
 };
 
-std::vector<float> resampleMeasurement(std::span<const float> input, std::uint32_t sourceRate,
+template<typename T>
+static std::vector<float> resample(std::span<const T> input, std::uint32_t sourceRate,
                                      std::uint32_t targetRate, std::uint32_t radius) {
   if (input.empty() || !sourceRate || !targetRate) throw std::invalid_argument("invalid measurement resampling input");
   if (sourceRate == targetRate) return {input.begin(), input.end()};
@@ -82,6 +83,16 @@ std::vector<float> resampleMeasurement(std::span<const float> input, std::uint32
     output[index] = static_cast<float>(interior ? weighted : total == 0 ? 0 : weighted / total);
   }
   return output;
+}
+
+std::vector<float> resampleMeasurement(std::span<const float> input, std::uint32_t sourceRate,
+                                       std::uint32_t targetRate, std::uint32_t radius) {
+  return resample(input, sourceRate, targetRate, radius);
+}
+
+std::vector<float> resampleMeasurement(std::span<const double> input, std::uint32_t sourceRate,
+                                       std::uint32_t targetRate, std::uint32_t radius) {
+  return resample(input, sourceRate, targetRate, radius);
 }
 
 } // namespace pipetune::assets
