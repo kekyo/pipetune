@@ -48,6 +48,26 @@ Files: deps/effetune/*
 Copyright: 2025-2026 Yoshiyuki Kobayashi
 License: MIT
 
+Files: deps/effetune/js/speaker-virtualizer/hrir-data.generated.js
+Copyright: 2018 University of York
+License: Apache-2.0
+ The full license and attribution are installed in
+ /usr/share/pipetune/remote-editor/js/speaker-virtualizer/SADIE-II.NOTICE.txt
+ and the license is also available in /usr/share/common-licenses/Apache-2.0.
+Comment: SADIE II Database, AudioLab, University of York.
+ Armstrong, Thresh, Murphy, Kearney. https://doi.org/10.5281/zenodo.12092466
+ EffeTune selected horizontal directions and quantized the 48 kHz impulse
+ responses to 16 bits. The editor and native DSP host share this data.
+ Source: https://github.com/Frieve-A/effetune/blob/v2.23.0/js/speaker-virtualizer/SADIE-II.NOTICE.txt
+
+Files: pipetune/src/speaker_virtualizer.cpp
+Copyright:
+ 2026 Kouji Matsui
+ 2025-2026 Yoshiyuki Kobayashi
+License: MIT
+Comment: Native adaptation of the Speaker Virtualizer filter design.
+ Source: https://github.com/Frieve-A/effetune/blob/v2.23.0/js/speaker-virtualizer/design-core.js
+
 Files: pipetune/asset-preparation/common/convolution.cpp
  pipetune/asset-preparation/common/resample.cpp
  pipetune/asset-preparation/ir/preparation.cpp
