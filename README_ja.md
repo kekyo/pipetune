@@ -27,7 +27,13 @@ EffeTune上で、環境音を構成してプリセットとして保存すれば
   DSPパイプラインを適用できます。
 - `.effetune_preset`拡張子の標準形式および旧形式のEffeTuneプリセットファイルを
   読み込み、DSPパイプラインをデスクトップ音声へ適用します。
-- EffeTune 2.22.0のネイティブDSPエンジンを使用します。
+- EffeTune 2.23.0のネイティブDSPエンジンを使用します。
+- [Mode Swap](docs/ja/details.md#mode-swap)で長調と短調を切り替え、[Swing](docs/ja/details.md#swing)でリズムの跳ね方を調整できます。
+  48 kHzではそれぞれ約235ミリ秒、280ミリ秒の遅延があります。
+- [Room Tuning Reverb](docs/ja/details.md#room-tuning-reverb)で、EffeTuneで設計した部屋の響きを再現できます。
+  再生用PCにはプリセットと部屋のインパルス応答（IR）の両方が必要です。
+- [Speaker Virtualizer](docs/ja/details.md#speaker-virtualizer)で、左右のスピーカーから両耳に届く音をヘッドホンで聴けます。
+  付属の測定データを使うため、別途ファイルを用意する必要はありません。
 - [FIR Crossover](docs/ja/details.md#fir-crossover)で帯域を分けるときは、512タップからフィルターの長さを選べます。
   線形位相では、短いフィルターほど遅延を抑えられます。
 - [Channel Divider](docs/ja/details.md#channel-divider)では、再生中に帯域の境界周波数だけを変えても、
@@ -517,6 +523,10 @@ PipeTuneは、入力側のサンプリング周波数変換後のPCMを判定し
 EffeTune 2.16.0からLAN内で接続する場合は、プライベートIPv4アドレスを選び、HTTPの80番とHTTPSの443番を避けてください。初期値の47300番はどちらの方式にも使えます。[EffeTuneの接続条件](https://github.com/Frieve-A/effetune/blob/v2.16.0/electron/remote-client-window.cjs#L14-L54)
 
 操作端末で音量やEQを変えると、再生用PCのデスクトップ音声とネットワーク再生の両方に反映されます。接続中の端末数はパネルで確認できます。「URLを再発行」を押すと接続中の端末が切断され、次の接続には新しいURLが必要です。
+
+リモート画面でプリセットを保存すると、再生用PCの`$XDG_CONFIG_HOME/pipetune/remote-presets.json`に編集内容が残ります。
+`XDG_CONFIG_HOME`を設定していない場合は`~/.config/pipetune/remote-presets.json`に保存します。
+同じ名前で保存すると、リモート画面では保存した設定が優先されます。EffeTune側のプリセットは変わりません。
 
 受信の許可はすぐに反映されます。設定画面を閉じても受信は続きます。終了するにはスイッチをオフにしてください。PipeTuneを再起動したときもオフに戻ります。
 

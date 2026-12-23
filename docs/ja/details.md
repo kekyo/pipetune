@@ -2,14 +2,14 @@
 
 ## エフェクトの対象チャンネル
 
-EffeTune 2.22.0のプリセットでエフェクトの対象チャンネルを省略すると、先頭の2チャンネルに効果がかかります。
+EffeTune 2.23.0のプリセットでエフェクトの対象チャンネルを省略すると、先頭の2チャンネルに効果がかかります。
 `pipetune --preset … --channels 1`でモノラル処理を指定した場合の対象は、1チャンネル目です。
 3チャンネル以上をまとめて処理するには、全チャンネルに対応するエフェクトで`A`を選びます。
-[EffeTuneのチャンネル指定](https://github.com/Frieve-A/effetune/blob/v2.22.0/js/audio/dsp-pipeline-descriptor.js)
+[EffeTuneのチャンネル指定](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/audio/dsp-pipeline-descriptor.js)
 
 ## FIR Crossover
 
-[FIR Crossover](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/i18n/ja/plugins/basics.md#fir-crossover)は、
+[FIR Crossover](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/i18n/ja/plugins/basics.md#fir-crossover)は、
 ステレオの音声を2〜4帯域に分け、帯域ごとに別のステレオペアへ出力します。
 分割するには、4〜16の偶数チャンネルのバスでエフェクトの対象チャンネル（Ch）をAllにします。
 ステレオペアを選ぶと、バスの幅にかかわらず音声はそのまま通り、遅延も加わりません。
@@ -23,20 +23,25 @@ EffeTuneの`Taps`はフィルターの長さです。512から131,072まで、2�
 
 ## Channel Divider
 
-[Channel Divider](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/i18n/ja/plugins/basics.md#channel-divider)も、
+[Channel Divider](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/i18n/ja/plugins/basics.md#channel-divider)も、
 帯域ごとに別のステレオペアへ出力します。2帯域には4チャンネル、3帯域には6チャンネル、4帯域には8チャンネルが必要です。
 帯域の境界周波数は、2帯域ならF1、3帯域ならF1とF2、4帯域ならF1からF3で設定します。
 
 リモート操作やプリセットの再読み込みで境界周波数だけを変えても、ほかのエフェクトの遅延音や残響は途切れません。
 帯域数、フィルターの傾き、対象チャンネル、入出力バスなども変える場合は、必要に応じて処理経路を組み直します。
 
+## MultiChannel Panel
+
+[MultiChannel Panel](https://github.com/Frieve-A/effetune/blob/v2.23.0/dsp/plugins/basics/multi_channel_panel/params.json)では、
+チャンネルごとに極性を反転できます。対象は最大16チャンネルです。
+
 ## Just Intonation
 
 Just Intonationは、和音を構成する音の周波数比を単純な整数比に近づけます。これを純正律といいます。
 伸ばした和音で音のうなりがどう変わるか、オンとオフを切り替えて聴き比べてください。
-EffeTuneで曲の主音を`Key`、長調か短調かを`Mode`に指定してプリセットを保存します。
-ハ長調なら`C`と`Major`、イ短調なら`A`と`Minor`を選びます。初期設定はハ長調です。
-[EffeTuneの設定方法](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/i18n/ja/plugins/modulation.md#just-intonation)
+`Mode`の初期設定は`Auto`です。曲の主音と長調か短調かを自動で判定し、調がわかるまでは元の音程を保ちます。
+手動で指定するときは、ハ長調なら`Mode`を`Major`、`Key`を`C`にします。イ短調なら`Minor`と`A`です。
+[EffeTuneの設定方法](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/i18n/ja/plugins/modulation.md#just-intonation)
 
 DSPのサンプリング周波数を48 kHzまたは96 kHzにします。対象チャンネルは既定のStereoか、3・4チャンネルなどのペアを選びます。
 モノラルで使うときは既定のままにしてください。処理による遅延は48 kHzで5,963フレーム、96 kHzで11,956フレームです。
@@ -46,19 +51,61 @@ DSPのサンプリング周波数を48 kHzまたは96 kHzにします。対象�
 Automaticで対応範囲を外れると、Just Intonationだけを省いて再生を続けます。対応する周波数に戻ると補正が再開します。
 チャンネルの警告が出たら、All、Left、Right、単一のチャンネル番号を指定していないか確認してください。
 処理を省いた項目は「無視」と表示され、遅延も加算されません。
-[対応する周波数とチャンネル](https://github.com/Frieve-A/effetune/blob/v2.22.0/plugins/modulation/just_intonation.js#L14-L25)
+[対応する周波数とチャンネル](https://github.com/Frieve-A/effetune/blob/v2.23.0/plugins/modulation/just_intonation.js#L10-L15)
+
+## Mode Swap
+
+[Mode Swap](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/i18n/ja/plugins/modulation.md#mode-swap)は主音とリズムを保って長調と短調を切り替えます。
+`Input Mode`を`Auto`にすると曲の調を自動で判定します。短調に変えるときは`Minor Scale`で音階を選んでください。
+
+[対応する周波数](https://github.com/Frieve-A/effetune/blob/v2.23.0/plugins/modulation/mode_swap.js)は44.1、48、88.2、96、176.4、192、352.8、384 kHzです。
+対象は既定のままにするか、ステレオペアを選びます。モノラルでは既定のままにしてください。
+48 kHzでの遅延は11,264フレーム（約235ミリ秒）です。Allや単一チャンネルを指定すると、この効果だけを省いて再生します。
+
+## Swing
+
+[Swing](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/i18n/ja/plugins/modulation.md#swing)は拍の位置と音程を保ちながら、拍の間で音が鳴るタイミングを変えます。
+PipeTuneで拍を検出するのはSwing自身です。MIDIやRhythm Analyzerとは同期しません。
+
+[対応する周波数](https://github.com/Frieve-A/effetune/blob/v2.23.0/plugins/modulation/swing.js)は44.1、48、88.2、96、176.4、192 kHzです。
+単一チャンネル、ステレオペア、Allを選べます。48 kHzでの遅延は13,440フレーム（280ミリ秒）です。
+3つの調整値をすべて0%にしても遅延は残ります。遅延をなくすにはSwingをオフにしてください。
+
+## Room Tuning Reverb
+
+[Room Tuning Reverb](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/i18n/ja/plugins/reverb.md#room-tuning-reverb)は、EffeTuneで設計した部屋の聴取位置での反射音と残響を再現します。
+短いパルスを鳴らしたときにその位置に届く音をインパルス応答（IR）と呼びます。
+部屋の設計とIRの作成にはEffeTuneを使ってください。別のPCでも再生するには、プリセットと一緒に、
+[部屋のIR](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/ir-library/room-tuning-ir.js)の登録情報と48 kHzのステレオWAVを移してください。
+
+ステレオペアを選んでください。左右の音量差と反射音が届くまでの時間を保って再生します。
+処理による遅延は48 kHzで128フレーム、96 kHzで382フレームです。
+リモート画面で残響の音量などを変えて保存しても、部屋の名前、現在の配置か計画中の配置かの区別、IRの参照先はそのままです。
+
+## Speaker Virtualizer
+
+[Speaker Virtualizer](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/i18n/ja/plugins/spatial.md#speaker-virtualizer)は、左右のスピーカーから両耳に届く音をヘッドホンで再現します。
+[ヨーク大学の測定データ](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/speaker-virtualizer/SADIE-II.NOTICE.txt)を同梱しています。選べる頭部は20種類、スピーカーの角度は5種類です。
+部屋の響きを加えるときは`Room`で反射量、`Room Decay`で残響時間を調整します。
+
+[対応する周波数](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/speaker-virtualizer/config.js)は44.1、48、88.2、96、176.4、192 kHzです。
+ステレオペアを選んでください。既定の遅延は48 kHzで288フレーム、96 kHzで448フレームです。
+`Latency`を0にしても、音が耳に届く時間を再現するために48 kHzで160フレーム、96 kHzで320フレームの遅延が残ります。
+
+対応外の周波数やチャンネルを選ぶと、PipeTuneは該当するエフェクトだけを省いて理由を表示します。
+その効果の遅延は加算しません。対応する設定に戻すと処理を再開します。
 
 ## MD Simulator
 
-[MD Simulator](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/i18n/ja/plugins/lofi.md#md-simulator)は、
+[MD Simulator](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/i18n/ja/plugins/lofi.md#md-simulator)は、
 録音モードによって処理時間が変わります。48 kHzでの遅延はSPで3,026フレーム、LP2とLP4で3,154フレームです。
 再生中にモードを切り替えると、PipeTuneは並列に処理する音のタイミングを合わせ、PipeWireに新しい遅延を通知します。
 `pipetune --status`の`dspLatencyFrames`で、プリセット全体の遅延をDSPのフレーム数で確認できます。
 
 ## VST 3とAudio Unitを含むプリセット
 
-[VST 3](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/i18n/ja/vst3.md)と
-[Audio Unit](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/i18n/ja/au.md)は、EffeTuneで外部のエフェクトや楽器を使うための仕組みです。
+[VST 3](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/i18n/ja/vst3.md)と
+[Audio Unit](https://github.com/Frieve-A/effetune/blob/v2.23.0/docs/i18n/ja/au.md)は、EffeTuneで外部のエフェクトや楽器を使うための仕組みです。
 PipeTuneは外部プラグインを実行しません。有効な項目は「無視」と表示して警告し、前後の対応エフェクトを順番に処理します。
 外部音源の楽器が鳴らす音や、外部エフェクトによる音の変化は再現されません。
 
@@ -245,6 +292,7 @@ Holdで音を生成するには学習済みの信号が必要です。予測のG
 はAll、Encode Only、Encode + Artifacts、Artifacts + Decode、Decode Onlyの5モードに対応し、
 EffeTuneで保存した選択を反映します。Noise ReductionがOffの場合はDolby段を通過するため、
 Dolby段だけを使うモードでは音声が変化しない場合があります。
+テープの回転むらを表す[Wow/Flutter](https://github.com/Frieve-A/effetune/blob/v2.23.0/dsp/plugins/lofi/cassette_artifacts/params.json)は3%まで指定できます。
 
 ## Headphone EQ
 
@@ -257,7 +305,7 @@ Auto Headroomを有効にすると、Target Adjustによる調整も含めて最
 
 ## 外部アセット
 
-SoundFont Note Player、IR Reverb、Room EQ、Distortion Correctionは、デスクトップ版EffeTuneが登録したデータを
+SoundFont Note Player、IR Reverb、Room Tuning Reverb、Room EQ、Distortion Correctionは、デスクトップ版EffeTuneが登録したデータを
 `$XDG_CONFIG_HOME/effetune`から読み込みます。XDG未指定時は`~/.config/effetune`です。
 プリセットに保存されるのは参照なので、プリセットだけをコピーしても音源・IR・測定は移動しません。
 同じユーザーのデスクトップ版EffeTuneに原本を登録してからPipeTuneで読み込んでください。
@@ -268,6 +316,7 @@ ARIAのバンク定義は、SFZ音源で使う変数やサンプルの配置を�
 | --- | --- |
 | SoundFont Note Player | `sfz-references.json`、登録されたSFZルート、利用するARIAバンク定義、include先の定義と参照サンプル |
 | IR Reverb | `ir-library/index.json`と、そのindexが参照する単一原音またはL/R原音ペア |
+| Room Tuning Reverb | `ir-library/index.json`の登録情報と、部屋ごとの48 kHzステレオWAV |
 | Room EQ | `measurement-backups/<id>.json`内の対象chの応答。Correctionには全測定点のIRも必要 |
 | Distortion Correction | `measurement-backups/<id>.json`に保存したスピーカーの歪み補正モデル（`speakerModel`） |
 
@@ -363,7 +412,7 @@ Gain・手動Delayも反映し、手動Delayは自動レイテンシー補償へ
 キャッシュに書けなくても準備に成功した音声処理は利用できます。
 2.17.0から2.18.0への更新後、Room EQが測定からフィルターを作り直すのは初回だけです。
 2回目からは作成済みのフィルターを使用します。登録済みSFZ音源とIR Reverbのキャッシュは引き続き使用できます。
-SFZ、IR Reverb、Room EQ、Distortion Correctionの再読み込みに失敗した場合は、それまでの音声処理を続け、エラーを表示します。
+SFZ、IR Reverb、Room Tuning Reverb、Room EQ、Distortion Correctionの再読み込みに失敗した場合は、それまでの音声処理を続け、エラーを表示します。
 未設定DSPは診断付きで有効のままです。無効ノード・無効Sectionでは外部ファイルを読みません。
 Crosstalk Cancellationは従来どおり、不正測定のノードを警告付きで除外します。
 

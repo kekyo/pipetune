@@ -2,11 +2,11 @@
 
 ## Boundary and replacement policy
 
-PipeTune's native DSP engine follows the EffeTune application tag v2.22.0, commit
-`264a6dbdd0dbfe3336b37d85434c22066c74e14e`. The C++20 libraries in
+PipeTune's native DSP engine follows the EffeTune application tag v2.23.0, commit
+`491e9007cb9d46b1c143270e821b9ba8d4460da8`. The C++20 libraries in
 `asset-preparation/` adapt the JavaScript preparation needed before the upstream
 native kernels can run. The SFZ bank and generator preparation inherited from 2.17.0
-matches the 2.22.0 packer for PipeTune's supported resident instruments.
+matches the 2.23.0 packer for PipeTune's supported resident instruments.
 The cache key includes the source identity and preparation contract. PipeTune
 can reuse resident SFZ banks cached by the 2.18.0 build.
 The libraries accept values, source text, and decoded PCM in
@@ -15,7 +15,7 @@ depend on PipeWire, GTK, JSON storage, XDG paths, a decoder, or the native engin
 
 The host in `src/` owns registration lookup, asynchronous I/O, decoding,
 snapshot verification, cache storage, memory admission, and native activation.
-For [FIR Crossover](https://github.com/Frieve-A/effetune/blob/v2.22.0/js/fir-crossover/design-core.js),
+For [FIR Crossover](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/fir-crossover/design-core.js),
 the host accepts powers of two from 512 through 131072 taps as numbers or decimal strings.
 It regenerates the filter delay from the effective tap count and phase. Other FIR designers
 keep their own tap ranges.
@@ -23,7 +23,7 @@ In particular, `sfz_asset_loader.cpp` does not implement SFZ opcodes, region
 selection rules, or numeric bank offsets. This keeps an eventual upstream C++
 replacement local to the preparation library and its value adapter. Such an
 upstream port is a possible future integration.
-The [2.22.0 native audio host](https://github.com/Frieve-A/effetune/blob/v2.22.0/native/audio-engine/host/assets.cpp)
+The [2.23.0 native audio host](https://github.com/Frieve-A/effetune/blob/v2.23.0/native/audio-engine/host/assets.cpp)
 accepts prepared payloads. Measurement lookup, filter design and instrument conversion
 remain the caller's responsibility.
 
@@ -85,6 +85,23 @@ uses libsamplerate in that adapter. Measurement analysis uses the separate pure
 Kaiser resampler above; it must not silently inherit the playback algorithm.
 
 ## Host contracts
+
+[Room Tuning Reverb](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/ir-library/room-tuning-ir.js)
+uses a registered 48 kHz stereo impulse response. The host preserves leading silence and relative
+levels. For convolution rate `f` in Hz and playback-to-convolution ratio `d`, the gain factor is
+`48000 / f / sqrt(d)`. The channels are independent. Automatic rate selection and a 128-frame
+head block match the [room plugin](https://github.com/Frieve-A/effetune/blob/v2.23.0/plugins/reverb/room_tuning_reverb.js).
+The cache key includes the source digest and playback rate under a separate preparation version
+from ordinary IR Reverb. Wet level, dry level and pre-delay are playback parameters.
+
+[Speaker Virtualizer](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/speaker-virtualizer/design-core.js)
+uses the [SADIE II measurements](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/speaker-virtualizer/SADIE-II.NOTICE.txt)
+shipped with the remote editor. The native host reads the data without executing JavaScript.
+It prepares the four speaker-to-ear paths off the audio thread. Cache reuse requires the same
+data digest, design version, rate, head, angle, head size, tone correction, room level, decay
+and convolution latency. Strength and output gain can change without redesigning the filters.
+The [fixed delay](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/speaker-virtualizer/config.js) is
+`round(160 * sampleRate / 48000)` frames in addition to the convolution latency.
 
 Headphone EQ uses the measured and target curves embedded in the preset. Distortion Correction
 reads the fitted speaker model from the measurement backup, including a newer checked amplifier
@@ -151,7 +168,7 @@ limits for asset work, not process RSS limits. The disk cache has a separate
 default 2 GiB limit with unused entries reclaimed first.
 
 PipeTune's default per-instrument SFZ limit remains 256 MiB. The
-[EffeTune desktop default](https://github.com/Frieve-A/effetune/blob/v2.22.0/js/sfz/limits.js)
+[EffeTune desktop default](https://github.com/Frieve-A/effetune/blob/v2.23.0/js/sfz/limits.js)
 is 512 MiB to keep larger banks and decoded pages resident. PipeTune loads complete
 instruments and allocates no bank storage for an unused instrument.
 
