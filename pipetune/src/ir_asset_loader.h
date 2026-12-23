@@ -52,12 +52,13 @@ IrAssetLoadResult loadIrAsset(const std::filesystem::path &directory,
  * @param cache Persistent cache options, retained by the awaiting caller.
  * @param cancellation Superseded preparation or shutdown notification.
  * @param maximumMemoryBytes Combined process asset limit.
+ * @param roomTuning Use the fixed stereo room format and preserve propagation delay.
  * @return Owned IR result, diagnostics, and dependencies.
  */
 cardio::promise<IrAssetLoadResult> loadIrAssetAsync(const std::filesystem::path &directory,
     yyjson_val *parameters, float sampleRate, std::uint32_t processingChannels,
     const AssetCacheOptions &cache, cardio::cancellation cancellation,
-    std::uint64_t maximumMemoryBytes);
+    std::uint64_t maximumMemoryBytes, bool roomTuning = false);
 
 } // namespace pipetune
 #endif

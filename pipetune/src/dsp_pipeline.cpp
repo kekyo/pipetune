@@ -500,12 +500,20 @@ static const char *formatBypassReason(std::string_view name, float sampleRate,
       return name == "Mode Swap" ? "requires 44.1 or 48 kHz, or their 2x, 4x or 8x rates" :
                                    "requires 44.1 or 48 kHz, or their 2x or 4x rates";
     if (name == "Swing") return nullptr;
+  } else if (name == "Room Tuning Reverb") {
+    if (maxChannels < 2) return "requires an available stereo pair";
   } else return nullptr;
   // The default pair also selects the sole channel on a mono bus. Explicit
   // single channels and All do not select a stereo pair, even on a stereo bus.
   if (channelSpec != -1 && (channelSpec < 16 || channelSpecWidth(channelSpec) > maxChannels))
     return "requires the default channel selection or an available stereo pair";
   return nullptr;
+}
+
+static bool supportsPreparedAsset(std::string_view name) {
+  return supportsGeneratedFirAsset(name) || name == "IR Reverb" || name == "Room Tuning Reverb" ||
+      name == "Bass Management" || name == "Room EQ" || name == "Crosstalk Cancellation" ||
+      name == "Distortion Correction" || name == "SoundFont Note Player";
 }
 
 static PresetChannelLayout inferPresetChannelLayout(yyjson_val *pipelineValue, float sampleRate) {
@@ -527,10 +535,7 @@ static PresetChannelLayout inferPresetChannelLayout(yyjson_val *pipelineValue, f
     const auto *definition = findDspByDisplayName(node.name);
     if (!node.enabled || (insideSection && !sectionEnabled) || definition == nullptr ||
         definition->visualizationOnly || unsupportedHostPluginReason(definition->typeName) != nullptr ||
-        (definition->requiresExternalAssets &&
-         !(node.name == "IR Reverb" || definition->typeName == "SFZNotePlayerPlugin" ||
-           node.name == "Room EQ" || node.name == "Bass Management" || node.name == "Distortion Correction" ||
-           node.name == "Crosstalk Cancellation" || supportsGeneratedFirAsset(node.name)))) continue;
+        (definition->requiresExternalAssets && !supportsPreparedAsset(node.name))) continue;
     auto inputBus = std::uint8_t{0};
     auto outputBus = std::uint8_t{0};
     auto channelSpec = std::int8_t{-1};
@@ -706,7 +711,7 @@ static bool isHostedPlugin(std::string_view name) {
 }
 
 bool canRetainBypassedEffect(std::string_view name) {
-  return supportsTimedToggle(name) || isHostedPlugin(name);
+  return supportsTimedToggle(name) || isHostedPlugin(name) || name == "Room Tuning Reverb";
 }
 
 bool acceptsRemoteEffect(std::string_view name) {
@@ -715,9 +720,7 @@ bool acceptsRemoteEffect(std::string_view name) {
   if (!def || unsupportedHostPluginReason(def->typeName)) return false;
   // EffeTune resends meters with every chain edit. The preset retains them while the DSP skips them.
   if (def->visualizationOnly) return true;
-  return !def->requiresExternalAssets || supportsGeneratedFirAsset(name) || name == "IR Reverb" ||
-      name == "Bass Management" || name == "Room EQ" || name == "Crosstalk Cancellation" ||
-      name == "Distortion Correction" || def->typeName == "SFZNotePlayerPlugin";
+  return !def->requiresExternalAssets || supportsPreparedAsset(name);
 }
 
 static std::string shortPipeline(std::string_view recipe, bool remote = false) {
@@ -1151,12 +1154,12 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
         if (std::ranges::find(measured.files, snapshot.path) != measured.files.end()) sourceSnapshots.push_back(snapshot);
     }
     const auto bassManagement = node.name == "Bass Management";
-    const auto irReverb = node.name == "IR Reverb";
+    const auto roomTuning = node.name == "Room Tuning Reverb";
+    const auto irReverb = roomTuning || node.name == "IR Reverb";
     const auto sfzPlayer = definition->typeName == "SFZNotePlayerPlugin";
     const auto roomEq = node.name == "Room EQ";
     const auto speakerCorrection = node.name == "Distortion Correction";
-    const auto generatedAssetDsp = irReverb || sfzPlayer || roomEq || bassManagement || crosstalk ||
-                                   speakerCorrection || supportsGeneratedFirAsset(node.name);
+    const auto generatedAssetDsp = supportsPreparedAsset(node.name);
     if (definition->requiresExternalAssets && !generatedAssetDsp) {
       warnings.push_back({.nodeIndex = index,
                           .pluginName = std::string(node.name),
@@ -1238,8 +1241,14 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
         };
         auto error = std::string{};
         if (irReverb) {
+          // Room Tuning stores the geometry in its IR. Its routing, head
+          // partition and rate selection are fixed by the room plug-in.
+          if (roomTuning && (!replacePackedParameter(packed, "cm", 2) ||
+                             !replacePackedParameter(packed, "lt", packedHeadBlock(128)) ||
+                             !replacePackedParameter(packed, "cr", 0)))
+            co_return fail(nodeError(index, "Room Tuning Reverb parameters are unavailable"), std::move(warnings));
           auto loaded = std::move(co_await loadIrAssetAsync(context.effetuneDirectory, node.parameters,
-              options.sampleRate, availableChannels, context.assetCache, cancellation, context.assetMemoryBytes));
+              options.sampleRate, availableChannels, context.assetCache, cancellation, context.assetMemoryBytes, roomTuning));
           error = collect(loaded);
         } else if (sfzPlayer) {
           if (!availableChannels) co_return fail(nodeError(index, "selected SFZ processing channels are unavailable"), std::move(warnings));

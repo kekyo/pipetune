@@ -93,7 +93,7 @@ static bool testPublishedDiagnostics() {
   return correct;
 }
 
-static std::filesystem::path writeSharedIrPreset(const std::filesystem::path &directory) {
+static std::filesystem::path writeSharedIrPreset(const std::filesystem::path &directory, unsigned channels = 1) {
   auto wave = std::vector<std::uint8_t>(44 + 512 * sizeof(float));
   const auto put = [&wave](std::size_t offset, std::uint32_t value, std::size_t count) {
     for (auto byte = std::size_t{0}; byte < count; ++byte)
@@ -102,8 +102,8 @@ static std::filesystem::path writeSharedIrPreset(const std::filesystem::path &di
   for (const auto &[offset, text] : std::array{std::pair{0u, "RIFF"}, std::pair{8u, "WAVE"},
                                            std::pair{12u, "fmt "}, std::pair{36u, "data"}})
     std::copy_n(text, 4, wave.begin() + offset);
-  put(4, wave.size() - 8, 4); put(16, 16, 4); put(20, 3, 2); put(22, 1, 2);
-  put(24, 48000, 4); put(28, 48000 * 4, 4); put(32, 4, 2); put(34, 32, 2);
+  put(4, wave.size() - 8, 4); put(16, 16, 4); put(20, 3, 2); put(22, channels, 2);
+  put(24, 48000, 4); put(28, 48000 * 4 * channels, 4); put(32, 4 * channels, 2); put(34, 32, 2);
   put(40, wave.size() - 44, 4); put(44, std::bit_cast<std::uint32_t>(1.0F), 4);
   const auto digest = pipetune::assetSha256(wave);
   const auto id = digest.substr(0, 24);
@@ -119,6 +119,35 @@ static std::filesystem::path writeSharedIrPreset(const std::filesystem::path &di
   const auto node = "{\"name\":\"IR Reverb\",\"parameters\":{\"ir\":\"" + id + "\"}}";
   std::ofstream(preset) << "{\"pipeline\":[" << node << ',' << node << "]}";
   return preset;
+}
+
+static bool testRoomTuningReload(const std::filesystem::path &directory) {
+  const auto path = writeSharedIrPreset(directory, 2);
+  auto source = std::filesystem::path{};
+  for (const auto &file : std::filesystem::directory_iterator(directory / "ir-library"))
+    if (file.path().extension() == ".wav") source = file.path();
+  const auto preset = R"([{"nm":"Room Tuning Reverb","de":false,"ir":")" + source.stem().string() + R"("}])";
+  std::ofstream(path) << preset;
+  auto loaded = pipetune::loadDspPipeline(path, {48000, 2, 128},
+      pipetune::PipelineLoadContext{directory / "measurements", directory});
+  if (!check(loaded.pipeline && loaded.pipeline->latencyFrames() == 128, "load a registered room")) return false;
+  auto slot = pipetune::DspPipelineSlot(std::move(loaded.pipeline));
+  std::filesystem::remove(source);
+  auto missing = pipetune::DspPipelineEdit(slot);
+  if (!check(!pipetune::runPreparation<bool>([&] { return missing.prepare({}, path, {}); }),
+             "reject a missing room IR")) return false;
+  auto impulse = std::array<float, 256>{};
+  impulse[0] = 1;
+  if (slot.process(impulse, 2, 128, 0) != pipetune::ProcessStatus::ok) return false;
+  impulse.fill(0);
+  if (!check(slot.process(impulse, 2, 128, 128.0 / 48000) == pipetune::ProcessStatus::ok &&
+             std::abs(impulse[0] - 1) < 0.0002F, "the previous room must remain audible")) return false;
+  writeSharedIrPreset(directory, 2);
+  std::ofstream(path) << preset;
+  std::ofstream(directory / "ir-library" / "index.json", std::ios::app) << " ";
+  auto restored = pipetune::DspPipelineEdit(slot);
+  return check(pipetune::runPreparation<bool>([&] { return restored.prepare({}, path, {}); }) &&
+               restored.commit(slot, {}, {}), "reload the restored room");
 }
 
 static bool testIrEditPreservesTail(const std::filesystem::path &directory) {
@@ -908,6 +937,7 @@ int main(int argc, char **argv) {
   const auto dependencies = testFailedDependencies(directory);
   const auto publication = testPublishedDiagnostics();
   const auto sharing = testSharedPreparation(directory) && testIrEditPreservesTail(directory / "edit") &&
+      testRoomTuningReload(directory / "room-reload") &&
       testLiveCompensation(directory / "latency") && testInterruptedEdits(directory / "interrupt");
   const auto sfzSharing = testSharedSfzPreparation(directory);
   const auto reservations = testCombinedReservations() && testFilterEdits(directory / "filters");
