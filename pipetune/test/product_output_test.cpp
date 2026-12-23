@@ -876,7 +876,7 @@ static void capture(void *data) {
         const auto predicted = 2.0 * std::cos(2.0 * std::numbers::pi * 997.0 / 48000.0) * previous[1] - previous[0];
         matches = matches && std::isfinite(normalized) && std::abs(normalized - predicted) < 0.0001;
         previous = {previous[1], normalized};
-        toneEnergy += normalized * normalized;
+        toneEnergy += double{normalized} * normalized;
       } else {
         matches = matches && ((test.controls || test.sourceResume || test.direct) && expected != 0.0F ?
             std::abs(sample - expected) < (test.sourceResume || test.direct ? 0.00001F : 0.000001F) : sample == expected);

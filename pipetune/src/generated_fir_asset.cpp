@@ -258,8 +258,7 @@ static std::uint64_t estimateGeneratedFirConvolverBytes(
   // Keep this upper bound aligned with EffeTune's ir-plugin-contract.js so the
   // native kernel can reserve every partition before the real-time path starts.
   const auto paths = topology == kMonoTopology ? processingChannels : topology == 3u ? 4u : pathCount;
-  const auto inputs = topology == kMatrixTopology ? inputCount
-                                                   : processingChannels;
+  const std::uint64_t inputs = topology == kMatrixTopology ? inputCount : processingChannels;
   const auto latency = headBlock;
   const auto head = headBlock == 0u ? std::uint32_t{128u} : headBlock;
   auto requiredRing = std::uint64_t{latency} + 4096u;
@@ -279,7 +278,7 @@ static std::uint64_t estimateGeneratedFirConvolverBytes(
     const auto floatCount =
         3u * inputs * block + 2u * fft +
         (inputs + assetChannels) * partitions * fft +
-        2u * processingChannels * fft;
+        2u * fft * processingChannels;
     convolverBytes += 512u + floatCount * sizeof(float) +
                       nextAssetPowerOfTwo(paths) * 12u + 136u +
                       fft * sizeof(float);

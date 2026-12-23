@@ -38,15 +38,15 @@ static std::vector<float> render(pipetune::DspPipeline &pipeline,
                                  std::uint32_t rate, std::uint32_t blockFrames) {
   const auto frames = static_cast<std::uint32_t>(input.size() / channels);
   auto output = std::vector<float>(input.size());
-  auto audio = std::vector<float>(channels * blockFrames);
+  auto audio = std::vector<float>(std::size_t{channels} * blockFrames);
   for (auto start = 0u; start < frames;) {
     const auto count = std::min(blockFrames, frames - start);
-    for (auto ch = 0u; ch < channels; ++ch)
+    for (auto ch = std::size_t{0}; ch < channels; ++ch)
       std::copy_n(input.data() + ch * frames + start, count, audio.data() + ch * count);
-    if (!check(pipeline.process(std::span(audio.data(), channels * count), channels, count,
+    if (!check(pipeline.process(std::span(audio.data(), std::size_t{channels} * count), channels, count,
                                 start / static_cast<double>(rate)) == pipetune::ProcessStatus::ok,
                "Adaptive Prediction must process each partial block")) return {};
-    for (auto ch = 0u; ch < channels; ++ch)
+    for (auto ch = std::size_t{0}; ch < channels; ++ch)
       std::copy_n(audio.data() + ch * count, count, output.data() + ch * frames + start);
     start += count;
   }

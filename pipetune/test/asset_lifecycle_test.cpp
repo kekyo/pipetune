@@ -155,7 +155,7 @@ static bool testIrEditPreservesTail(const std::filesystem::path &directory) {
     if (block >= 60) {
       for (auto i = 128u; i < pcm.size(); ++i) {
         if (!check(pcm[i] == expected[i], "loading IR on L must preserve the reverb tail on R")) return false;
-        tail += pcm[i] * pcm[i];
+        tail += double{pcm[i]} * pcm[i];
       }
     }
     if (block >= 180) for (auto i = 0u; i < 128; ++i) peak = std::max(peak, std::abs(pcm[i]));
@@ -283,8 +283,10 @@ static bool testFilterEdits(const std::filesystem::path &directory) {
                  reference.pipeline->process(expected, pair.channels, 256, block / 187.5) == pipetune::ProcessStatus::ok,
                  "render edited and new filters")) return false;
       for (auto i = 0u; i < actual.size(); ++i) {
-        energy += expected[i] * expected[i];
-        difference += (actual[i] - expected[i]) * (actual[i] - expected[i]);
+        const double reference = expected[i];
+        const auto delta = actual[i] - reference;
+        energy += reference * reference;
+        difference += delta * delta;
       }
     }
     if (!(energy > 0 && difference < 1e-8 && slot.activeLatencyFrames() == reference.pipeline->latencyFrames())) {

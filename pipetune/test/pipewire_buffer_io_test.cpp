@@ -41,10 +41,11 @@ static bool testConsumedCaptureContentIsRetired() {
     chunks[channel].size = 2 * sizeof(float);
     chunks[channel].stride = static_cast<std::int32_t>(sizeof(float));
     chunks[channel].flags = SPA_CHUNK_FLAG_CORRUPTED;
-    datas[channel].flags = SPA_DATA_FLAG_READABLE;
-    datas[channel].maxsize = samples[channel].size() * sizeof(float);
-    datas[channel].data = samples[channel].data();
-    datas[channel].chunk = &chunks[channel];
+    auto &plane = datas[channel];
+    plane.flags = SPA_DATA_FLAG_READABLE;
+    plane.maxsize = samples[channel].size() * sizeof(float);
+    plane.data = samples[channel].data();
+    plane.chunk = &chunks[channel];
   }
   auto buffer = spa_buffer{
       .n_metas = 1,
@@ -116,13 +117,14 @@ static bool testStereoIntoWiderDsp(const char *presetPath) {
       std::array<float, 4>{1, 2, 3, 4}, std::array<float, 4>{11, 12, 13, 14}};
   auto chunks = std::array<spa_chunk, 2>{};
   auto planes = std::array<spa_data, 2>{};
-  for (auto channel = 0U; channel < 2; ++channel) {
+  for (auto channel = std::size_t{0}; channel < planes.size(); ++channel) {
     chunks[channel].offset = 3 * sizeof(float);
     chunks[channel].size = 4 * sizeof(float);
     chunks[channel].stride = sizeof(float);
-    planes[channel].data = samples[channel].data();
-    planes[channel].maxsize = 4 * sizeof(float);
-    planes[channel].chunk = &chunks[channel];
+    auto &plane = planes[channel];
+    plane.data = samples[channel].data();
+    plane.maxsize = samples[channel].size() * sizeof(float);
+    plane.chunk = &chunks[channel];
   }
   const auto buffer = spa_buffer{.n_metas = 0, .n_datas = 2, .metas = nullptr, .datas = planes.data()};
   const auto build = pipetune::PipelineBuildOptions{.sampleRate = 48000, .maxChannels = 16, .maxFrames = 32};

@@ -53,14 +53,17 @@ static bool testIirRouting(const std::filesystem::path &path) {
             const auto headroom = std::pow(10.0F, -6.0F / 20.0F);
             const auto lfeGain = std::pow(10.0F, -3.0F / 20.0F);
             for (auto i = 0u; i < count; ++i) {
-              inputEnergy += input[i] * input[i];
+              inputEnergy += double{input[i]} * input[i];
               if (!check(std::abs(audio[2u * count + i] + audio[3u * count + i] -
                                  input[count + i] * headroom * lfeGain) < 2.0e-6F,
                          "opposite sub routes must cancel managed bass and retain only routed LFE") ||
                   !check(std::abs(audio[4u * count + i] - input[4u * count + i] * headroom) < 2.0e-6F &&
                              audio[count + i] == 0 && audio[5u * count + i] == 0,
                          "Full Range must retain headroom while LFE source and Unused outputs are silent")) return false;
-              for (auto ch = 0u; ch < 6; ++ch) energies[ch] += audio[ch * count + i] * audio[ch * count + i];
+              for (auto ch = 0u; ch < 6; ++ch) {
+                const double sample = audio[ch * count + i];
+                energies[ch] += sample * sample;
+              }
             }
           }
           start += count;
@@ -105,8 +108,8 @@ static bool testLfeOverlap(const std::filesystem::path &path) {
         if (start < 12000u) continue;
         for (auto i = 0u; i < audio.size(); ++i) {
           if (!lowpass && !check(audio[i] == input[i], "overlapping LFE must be sent once, without doubling")) return false;
-          energy += audio[i] * audio[i];
-          reference += input[i] * input[i];
+          energy += double{audio[i]} * audio[i];
+          reference += double{input[i]} * input[i];
         }
       }
       if (!check(lowpass ? energy < reference * 1.0e-5 : energy == reference,
@@ -200,7 +203,8 @@ static bool testSettingsValidation(const std::filesystem::path &path) {
     if (!check(linear.pipeline->process(audio, 4, 128, (196608.0 + start) / 48000.0) == pipetune::ProcessStatus::ok,
                "Linear Bass Management must process an impulse after preparation")) return false;
     for (auto i = 0u; i < 128u; ++i) {
-      subEnergy += audio[384u + i] * audio[384u + i];
+      const double sub = audio[384u + i];
+      subEnergy += sub * sub;
       if (!check(std::abs(audio[i] + audio[384u + i] - (start + i == 13457u ? 1.0F : 0.0F)) < 2.0e-5F,
                  "Linear high and low outputs must reconstruct the delayed input")) return false;
     }

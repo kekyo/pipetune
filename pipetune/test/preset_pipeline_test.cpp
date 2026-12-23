@@ -1023,7 +1023,7 @@ static bool testSpatialMapper(const std::filesystem::path &directory) {
       const auto frames = testCase.latency + 4099u;
       for (auto start = 0u; start < frames;) {
         const auto count = std::min(257u, frames - start);
-        auto samples = std::vector<float>(testCase.channels * count);
+        auto samples = std::vector<float>(std::size_t{testCase.channels} * count);
         for (auto ch = 0u; ch < testCase.channels; ++ch)
           for (auto i = 0u; i < count; ++i)
             samples[ch * count + i] = start + i == 173u ? (ch + 1u) * 0.01F : 0.0F;
@@ -1082,7 +1082,7 @@ static bool testTvAudioSimulator(const std::filesystem::path &directory) {
       if (!check(loaded.pipeline->process(audio, 2, 127,
                   static_cast<double>(block * 127u) / rates[i]) == pipetune::ProcessStatus::ok,
                  "TV Audio Simulator must process its supported rates")) return false;
-      for (const auto value : audio) energy += value * value;
+      for (const double value : audio) energy += value * value;
     }
     if (!check(std::isfinite(energy) && energy > 0.001,
                "TV Audio Simulator standards must produce finite nonzero audio")) return false;
@@ -1144,7 +1144,7 @@ static bool testEffeTune210Pipeline(const std::filesystem::path &directory) {
       if (!check(loaded.pipeline->process(samples, 2, 128,
                   static_cast<double>(block * 128u) / 48000.0) == pipetune::ProcessStatus::ok,
                  "EffeTune 2.10 preset processing failed")) return false;
-      for (const auto sample : samples) energy += sample * sample;
+      for (const double sample : samples) energy += sample * sample;
     }
     if (!check(std::isfinite(energy) && energy > 0.01,
                "EffeTune 2.10 processors must render finite audible output")) return false;
@@ -1181,7 +1181,7 @@ static bool testEffeTune211Processor(const std::filesystem::path &directory,
                    pipetune::ProcessStatus::ok, "EffeTune 2.11 PCM processing failed")) return false;
     for (auto ch = 0u; ch < 2u; ++ch) {
       for (auto i = 0u; i < count; ++i) {
-        const auto value = audio[ch * count + i];
+        const double value = audio[ch * count + i];
         energy += value * value;
         difference += std::abs(value - input[ch * count + i]);
         if (attack) {

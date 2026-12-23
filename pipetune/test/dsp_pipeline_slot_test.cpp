@@ -122,13 +122,13 @@ static bool testMatrixResetRoutes(const std::filesystem::path &directory) {
         !check(loaded.warnings.empty() && loaded.pipeline->activePluginCount() == 1,
             "Matrix route scenario must prepare one active plugin")) return false;
     const auto render = [&](std::uint32_t frames, double time) {
-      auto samples = std::vector<float>(channels * frames);
-      for (auto channel = 0u; channel < channels; ++channel)
+      auto samples = std::vector<float>(std::size_t{channels} * frames);
+      for (auto channel = std::size_t{0}; channel < channels; ++channel)
         std::fill_n(samples.begin() + channel * frames, frames,
             (channel + 1.0F) / 64.0F);
       if (!check(loaded.pipeline->process(samples, channels, frames, time) ==
               pipetune::ProcessStatus::ok, "Matrix processing failed")) return false;
-      for (auto channel = 0u; channel < channels; ++channel)
+      for (auto channel = std::size_t{0}; channel < channels; ++channel)
         for (auto frame = 0u; frame < frames; ++frame)
           if (!check(approximately(samples[channel * frames + frame],
                   scenario.expected[channel]), "Matrix routing PCM differs")) return false;
@@ -1084,7 +1084,7 @@ static bool testAttackBassIdlePolicy(const std::filesystem::path &directory) {
                        fresh.pipeline->process(expected, 2, 128, 4.0 + start / 48000.0) == pipetune::ProcessStatus::ok &&
                        audio == expected,
                    "waking DSP must clear its history and match fresh PCM beyond its latency")) return false;
-        for (const auto value : audio) energy += value * value;
+        for (const double value : audio) energy += value * value;
       }
       if (!check(std::isfinite(energy) && energy > 0.01,
                  "waking DSP must produce audible output after its analysis delay")) return false;
@@ -1142,7 +1142,7 @@ static bool testBassManagementIdlePolicy(const std::filesystem::path &directory)
         if (!check(result.status == pipetune::ProcessStatus::ok && result.activity == pipetune::DspActivity::active &&
                        reference.pipeline->process(expected, 2, 128, start / 48000.0) == pipetune::ProcessStatus::ok && audio == expected,
                    "Bass Management wake must match a reset prepared FIR without stale history")) return false;
-        for (auto i = 128u; i < 256u; ++i) subEnergy += audio[i] * audio[i];
+        for (auto i = 128u; i < 256u; ++i) subEnergy += double{audio[i]} * audio[i];
       }
       if (!check(subEnergy > 0.01, "Bass Management sub output must resume after wake")) return false;
     }
@@ -1187,7 +1187,8 @@ static bool testTvIdlePolicy(const std::filesystem::path &directory) {
               static_cast<float>(timeout + fade - position - 1u) / static_cast<float>(fade - 1u);
           if (!check(approximately(audio[ch * 128u + i], expected[ch * 128u + i] * gain),
                      "TV receiver noise must follow the exact idle fade")) return false;
-          energy += expected[ch * 128u + i] * expected[ch * 128u + i];
+          const double sample = expected[ch * 128u + i];
+          energy += sample * sample;
         }
       }
       if (start >= timeout + fade &&
