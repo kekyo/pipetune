@@ -105,7 +105,7 @@ static bool testOversampling(const std::filesystem::path &path) {
             if ((factor == 1u || factor == 3u) && !check(reference == defaultWet,
                 std::string(test.name) + " default and invalid factor 3 must equal 1x PCM")) return false;
             auto energy = 0.0;
-            for (const auto sample : reference) energy += sample * sample;
+            for (const double sample : reference) energy += sample * sample;
             if (!check(energy > 0.01, std::string(test.name) + " wet processing must remain audible")) return false;
           }
         }
@@ -299,13 +299,14 @@ static bool testMp3Recovery(const std::filesystem::path &path) {
             if (loaded.pipeline->process(audio, 4, count, start / double(rate)) != pipetune::ProcessStatus::ok) return false;
             for (auto i = 0u; i < count; ++i) {
               for (auto ch = 0u; ch < 4u; ++ch) {
-                const auto sample = audio[ch * count + i];
+                const double sample = audio[ch * count + i];
                 if (!check(std::isfinite(sample), "long MP3 output must stay finite")) return false;
                 const auto dry = start + i < delay ? 0.0F : input(start + i - delay, ch);
                 if (ch < 2u && !check(sample == dry, "MP3 must retain the unselected pair with latency compensation")) return false;
                 if (ch >= 2u && start + i > delay + rate / 2u) {
                   energy += sample * sample;
-                  difference += (sample - dry) * (sample - dry);
+                  const auto delta = sample - dry;
+                  difference += delta * delta;
                 }
               }
               if (repeat == 0u) reference.push_back(audio[2u * count + i]);
@@ -380,8 +381,10 @@ static bool testFmAudio(const std::filesystem::path &path) {
       const auto input = audio;
       if (loaded.pipeline->process(audio, 2, count, start / 48000.0) != pipetune::ProcessStatus::ok) return false;
       for (auto i = 0u; i < audio.size(); ++i) {
-        energy += audio[i] * audio[i];
-        difference += (audio[i] - input[i]) * (audio[i] - input[i]);
+        const double sample = audio[i];
+        const auto delta = sample - input[i];
+        energy += sample * sample;
+        difference += delta * delta;
       }
       start += count;
     }

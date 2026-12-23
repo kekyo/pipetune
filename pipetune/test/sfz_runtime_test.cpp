@@ -619,8 +619,10 @@ static void testBankEdit(const pipetune::PipelineLoadContext &context) {
             second.pipeline->process(expected, 2, 256, block / 187.5) == pipetune::ProcessStatus::ok,
             "render the new bank");
     for (auto i = 0u; i < expected.size(); ++i) {
-      energy += expected[i] * expected[i];
-      difference += (actual[i] - expected[i]) * (actual[i] - expected[i]);
+      const double reference = expected[i];
+      const auto delta = actual[i] - reference;
+      energy += reference * reference;
+      difference += delta * delta;
     }
   }
   require(energy > 0.01 && difference < 1e-8, "a newly assigned preview note must match a fresh SFZ voice");

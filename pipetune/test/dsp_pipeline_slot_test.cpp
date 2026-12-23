@@ -1084,7 +1084,7 @@ static bool testAttackBassIdlePolicy(const std::filesystem::path &directory) {
                        fresh.pipeline->process(expected, 2, 128, 4.0 + start / 48000.0) == pipetune::ProcessStatus::ok &&
                        audio == expected,
                    "waking DSP must clear its history and match fresh PCM beyond its latency")) return false;
-        for (const auto value : audio) energy += value * value;
+        for (const double value : audio) energy += value * value;
       }
       if (!check(std::isfinite(energy) && energy > 0.01,
                  "waking DSP must produce audible output after its analysis delay")) return false;
@@ -1142,7 +1142,7 @@ static bool testBassManagementIdlePolicy(const std::filesystem::path &directory)
         if (!check(result.status == pipetune::ProcessStatus::ok && result.activity == pipetune::DspActivity::active &&
                        reference.pipeline->process(expected, 2, 128, start / 48000.0) == pipetune::ProcessStatus::ok && audio == expected,
                    "Bass Management wake must match a reset prepared FIR without stale history")) return false;
-        for (auto i = 128u; i < 256u; ++i) subEnergy += audio[i] * audio[i];
+        for (auto i = 128u; i < 256u; ++i) subEnergy += double{audio[i]} * audio[i];
       }
       if (!check(subEnergy > 0.01, "Bass Management sub output must resume after wake")) return false;
     }
@@ -1187,7 +1187,8 @@ static bool testTvIdlePolicy(const std::filesystem::path &directory) {
               static_cast<float>(timeout + fade - position - 1u) / static_cast<float>(fade - 1u);
           if (!check(approximately(audio[ch * 128u + i], expected[ch * 128u + i] * gain),
                      "TV receiver noise must follow the exact idle fade")) return false;
-          energy += expected[ch * 128u + i] * expected[ch * 128u + i];
+          const double sample = expected[ch * 128u + i];
+          energy += sample * sample;
         }
       }
       if (start >= timeout + fade &&

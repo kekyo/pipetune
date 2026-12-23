@@ -232,7 +232,7 @@ static bool testNewDspLiveSwitch(const std::filesystem::path &directory,
     auto audio = std::vector<float>(256, 0.1F);
     if (!check(slot.process(audio, 2, 128, block * 128.0 / 48000.0) == pipetune::ProcessStatus::ok,
                "preserved new DSP pipeline must remain usable")) return false;
-    for (const auto value : audio) energy += value * value;
+    for (const double value : audio) energy += value * value;
   }
   return check(std::isfinite(energy) && energy > 0.0,
                "preserved new DSP pipeline must still produce audio");

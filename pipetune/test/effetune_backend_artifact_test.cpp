@@ -943,7 +943,7 @@ static void checkSfzPreviewTransitions(const BackendApi &api) {
         "releasing preview must stop the voice on silent input");
     auto energy = 0.0;
     for (auto frame = 2560u; frame < 4096; ++frame) {
-      energy += samples[frame] * samples[frame];
+      energy += double{samples[frame]} * samples[frame];
       // The fixture disables velocity tracking; both endpoint velocities must
       // restart the same prepared sample after the previous voice has stopped.
       check(std::abs(samples[frame] - samples[frame + 4096]) < 1e-7F,

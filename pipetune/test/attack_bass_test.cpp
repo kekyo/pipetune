@@ -126,7 +126,7 @@ static bool testAttackComponents(const std::filesystem::path &path) {
                          pipetune::ProcessStatus::ok, "Attack component processing failed")) return false;
           output.insert(output.end(), audio.begin(), audio.end());
           for (auto i = 0u; i < count; ++i)
-            if (start + i >= 24000) energies[setting] += audio[i] * audio[i];
+            if (start + i >= 24000) energies[setting] += double{audio[i]} * audio[i];
           start += count;
         }
       }
