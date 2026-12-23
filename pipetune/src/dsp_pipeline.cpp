@@ -1404,7 +1404,7 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
       if (irReverb || sfzPlayer || roomEq || speakerCorrection || node.name == "Headphone EQ") {
         const auto width = sfzPlayer ? selectedProcessingChannels(channelSpec, options.maxChannels) :
                                       generatedAsset.info.processing_channels;
-        auto silence = std::vector<float>(width * options.maxFrames);
+        auto silence = std::vector<float>(std::size_t{width} * options.maxFrames);
         const auto frameBudget = generatedAsset.warmupFrames ? static_cast<std::uint64_t>(generatedAsset.warmupFrames) + options.maxFrames :
             static_cast<std::uint64_t>(std::max(4096u, generatedAsset.info.frames)) * generatedAsset.info.channels * 16u;
         auto processed = std::uint64_t{0};
@@ -1723,7 +1723,7 @@ bool DspPipelineEdit::commit(DspPipelineSlot &slot, DspOwner owner, cardio::canc
           clear ? nullptr : asset.payload.data(), asset.payload.size(), asset.formatTag) != ET_OK) return false;
 
   const auto channels = replacement.info.processing_channels;
-  auto scratch = std::vector<float>(channels * live.maxFrames);
+  auto scratch = std::vector<float>(std::size_t{channels} * live.maxFrames);
   auto state = std::uint32_t{};
   if (!owner.publish(cancellation, [&] {
         // Bass Management and FIR kernels validate the bank against staged
@@ -1820,7 +1820,7 @@ cardio::promise<PipelineLoadResult> loadDspPipelineAsync(
       loaded.error = std::string("preset changed during preparation: ") + error.what();
     }
   }
-  co_return loaded;
+  co_return std::move(loaded);
 }
 
 PipelineLoadResult rebuildDspPipeline(const DspPipeline &source,

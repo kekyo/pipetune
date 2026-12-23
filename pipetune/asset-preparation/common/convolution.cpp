@@ -26,7 +26,7 @@ static std::uint32_t matrixInputs(const ConvolutionConfig &config) {
 
 std::uint64_t convolutionFootprint(std::uint32_t frames, std::uint32_t channels,
                                   const ConvolutionConfig &config) {
-  const auto width = config.processingChannels;
+  const std::uint64_t width = config.processingChannels;
   const auto paths = config.topology == Topology::mono ? width :
                      config.topology == Topology::trueStereo ? 4u :
                      config.topology == Topology::matrix ? config.paths.size() : channels;
