@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <span>
@@ -895,9 +896,32 @@ createBypassDspPipeline(const PipelineBuildOptions &options) {
   return {.pipeline = std::move(pipeline), .error = {}};
 }
 
+static bool sameExcept(yyjson_val *left, yyjson_val *right,
+                       std::initializer_list<std::string_view> ignored) {
+  const auto subset = [ignored](yyjson_val *source, yyjson_val *target) {
+    auto it = yyjson_obj_iter_with(source);
+    while (auto *key = yyjson_obj_iter_next(&it)) {
+      const auto field = std::string_view(yyjson_get_str(key), yyjson_get_len(key));
+      if (std::ranges::find(ignored, field) != ignored.end()) continue;
+      auto *other = yyjson_obj_getn(target, field.data(), field.size());
+      if (!other || !yyjson_equals(yyjson_obj_iter_get_val(key), other)) return false;
+    }
+    return true;
+  };
+  return subset(left, right) && subset(right, left);
+}
+
 // These fixed-latency kernels stage their generated float layout without asset
 // preparation, allocation, or a change to the pipeline's channel geometry.
-static bool supportsLiveParameters(std::string_view name) {
+static bool supportsLiveParameters(yyjson_val *before, yyjson_val *after) {
+  const auto name = std::string_view(yyjson_get_str(yyjson_obj_get(after, "nm")));
+  // Only frequency changes crossfade. A slope change resets the filters and
+  // changing the band count can also change the inferred output width.
+  if (name == "Channel Divider") return sameExcept(before, after, {"f1", "f2", "f3"});
+  for (const auto *field : {"nm", "en", "ib", "ob", "ch"}) {
+    auto *lhs = yyjson_obj_get(before, field), *rhs = yyjson_obj_get(after, field);
+    if (lhs != rhs && (!lhs || !rhs || !yyjson_equals(lhs, rhs))) return false;
+  }
   constexpr std::array names{"Volume", "Stereo Balance", "DC Offset", "Polarity Inversion", "Mute",
       "5Band PEQ", "15Band PEQ", "15Band GEQ", "Delay", "FDN Reverb"};
   return std::ranges::find(names, name) != names.end();
@@ -917,13 +941,9 @@ bool DspPipeline::updateParameters(const std::shared_ptr<const std::string> &rec
   for (std::size_t index = 0; index < yyjson_arr_size(newList); ++index) {
     auto *oldNode = yyjson_arr_get(oldList, index), *newNode = yyjson_arr_get(newList, index);
     if (yyjson_equals(oldNode, newNode)) continue;
-    for (const auto *field : {"nm", "en", "ib", "ob", "ch"}) {
-      auto *lhs = yyjson_obj_get(oldNode, field), *rhs = yyjson_obj_get(newNode, field);
-      if (lhs != rhs && (!lhs || !rhs || !yyjson_equals(lhs, rhs))) return false;
-    }
     const auto &record = impl.records[index];
     const auto instance = record.route.instance;
-    if (!instance || !supportsLiveParameters(impl.presetEntries[index].name)) return false;
+    if (!instance || !supportsLiveParameters(oldNode, newNode)) return false;
     const auto *def = findDspByDisplayName(yyjson_get_str(yyjson_obj_get(newNode, "nm")));
     auto packed = packDspParameters(*def, newNode);
     if (!packed.error.empty()) throw std::invalid_argument(packed.error);
@@ -1464,16 +1484,7 @@ cardio::promise<PipelineLoadResult> DspPipelineEdit::build(
 // A bus change does not identify a new effect. Every other normalized field
 // (including channel selection, enabled state and asset IDs) must still match.
 static bool sameEffect(yyjson_val *left, yyjson_val *right) {
-  const auto subset = [](yyjson_val *source, yyjson_val *target) {
-    auto it = yyjson_obj_iter_with(source);
-    while (auto *key = yyjson_obj_iter_next(&it)) {
-      if (yyjson_equals_str(key, "ib") || yyjson_equals_str(key, "ob")) continue;
-      auto *other = yyjson_obj_getn(target, yyjson_get_str(key), yyjson_get_len(key));
-      if (!other || !yyjson_equals(yyjson_obj_iter_get_val(key), other)) return false;
-    }
-    return true;
-  };
-  return subset(left, right) && subset(right, left);
+  return sameExcept(left, right, {"ib", "ob"});
 }
 
 bool DspPipelineEdit::Data::matchRoutes(yyjson_val *before, yyjson_val *after) {
@@ -1604,9 +1615,7 @@ cardio::promise<bool> DspPipelineEdit::prepare(std::shared_ptr<const std::string
       if (!changed) continue;
       ++changes;
       edit.index = index;
-      if (!supportsLiveParameters(yyjson_get_str(yyjson_obj_get(newNode, "nm"))) ||
-          !yyjson_equals(yyjson_obj_get(newNode, "nm"), yyjson_obj_get(oldNode, "nm")) ||
-          sameEffect(oldNode, newNode)) parametersOnly = false;
+      if (!supportsLiveParameters(oldNode, newNode) || sameEffect(oldNode, newNode)) parametersOnly = false;
     }
     if (parametersOnly) {
       // This also handles a restored file with exactly the original digest.

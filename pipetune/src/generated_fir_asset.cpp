@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -146,17 +147,24 @@ static std::uint32_t assetHeadBlock(yyjson_val *parameters) {
 
 static std::uint32_t assetTapCount(
     yyjson_val *parameters, std::span<const std::uint32_t> allowed,
-    std::uint32_t fallback) {
+    std::uint32_t fallback, bool acceptDecimalString = false) {
   auto *value = assetObjectMember(parameters, "tp");
-  if (!yyjson_is_num(value)) {
+  auto candidate = std::uint32_t{};
+  if (yyjson_is_num(value)) {
+    const auto number = yyjson_get_num(value);
+    if (!std::isfinite(number) || std::trunc(number) != number || number < 0.0 ||
+        number > std::numeric_limits<std::uint32_t>::max()) {
+      return fallback;
+    }
+    candidate = static_cast<std::uint32_t>(number);
+  } else if (acceptDecimalString && yyjson_is_str(value)) {
+    const auto *begin = yyjson_get_str(value);
+    const auto *end = begin + yyjson_get_len(value);
+    const auto parsed = std::from_chars(begin, end, candidate);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) return fallback;
+  } else {
     return fallback;
   }
-  const auto number = yyjson_get_num(value);
-  if (!std::isfinite(number) || std::trunc(number) != number || number < 0.0 ||
-      number > std::numeric_limits<std::uint32_t>::max()) {
-    return fallback;
-  }
-  const auto candidate = static_cast<std::uint32_t>(number);
   return std::ranges::find(allowed, candidate) == allowed.end() ? fallback
                                                                 : candidate;
 }
@@ -526,12 +534,12 @@ static PreparedDspAsset designFirCrossover(
     return result;
   }
   static constexpr std::array allowedTaps = {
-      8192u, 16384u, 32768u, 65536u, 131072u};
+      512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u, 65536u, 131072u};
   static constexpr std::array allowedSlopes = {
       24u, 48u, 72u, 96u, 144u, 192u, 288u, 384u};
   const auto sampleRate = static_cast<std::uint32_t>(std::clamp(
       std::round(static_cast<double>(requestedSampleRate)), 8000.0, 768000.0));
-  const auto taps = assetTapCount(parameters, allowedTaps, 32768u);
+  const auto taps = assetTapCount(parameters, allowedTaps, 32768u, true);
   const auto phase = assetString(parameters, "pm", "min");
   const auto minimumPhase = phase != "lin";
   const auto requestedBands = static_cast<std::uint32_t>(std::clamp(

@@ -2,10 +2,33 @@
 
 ## エフェクトの対象チャンネル
 
-EffeTune 2.21.0のプリセットでエフェクトの対象チャンネルを省略すると、先頭の2チャンネルに効果がかかります。
+EffeTune 2.22.0のプリセットでエフェクトの対象チャンネルを省略すると、先頭の2チャンネルに効果がかかります。
 `pipetune --preset … --channels 1`でモノラル処理を指定した場合の対象は、1チャンネル目です。
 3チャンネル以上をまとめて処理するには、全チャンネルに対応するエフェクトで`A`を選びます。
-[EffeTuneのチャンネル指定](https://github.com/Frieve-A/effetune/blob/v2.21.0/js/audio/dsp-pipeline-descriptor.js)
+[EffeTuneのチャンネル指定](https://github.com/Frieve-A/effetune/blob/v2.22.0/js/audio/dsp-pipeline-descriptor.js)
+
+## FIR Crossover
+
+[FIR Crossover](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/i18n/ja/plugins/basics.md#fir-crossover)は、
+ステレオの音声を2〜4帯域に分け、帯域ごとに別のステレオペアへ出力します。
+分割するには、4〜16の偶数チャンネルのバスでエフェクトの対象チャンネル（Ch）をAllにします。
+ステレオペアを選ぶと、バスの幅にかかわらず音声はそのまま通り、遅延も加わりません。
+単一チャンネルや奇数チャンネルを指定した場合は、警告を表示してこのエフェクトを省きます。
+
+EffeTuneの`Taps`はフィルターの長さです。512から131,072まで、2倍刻みで選べます。
+短いフィルターは線形位相での遅延を抑え、長いフィルターは低域を細かく分けられます。
+帯域を分けるときの遅延は、線形位相（Linear Phase）ではタップ数の半分に`Latency`の値を加えたフレーム数です。
+最小位相（Minimum Phase）では`Latency`の値だけが遅延として報告されます。
+たとえば96 kHz、512タップ、`Latency`が128なら、線形位相で384フレーム（4 ms）です。
+
+## Channel Divider
+
+[Channel Divider](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/i18n/ja/plugins/basics.md#channel-divider)も、
+帯域ごとに別のステレオペアへ出力します。2帯域には4チャンネル、3帯域には6チャンネル、4帯域には8チャンネルが必要です。
+帯域の境界周波数は、2帯域ならF1、3帯域ならF1とF2、4帯域ならF1からF3で設定します。
+
+リモート操作やプリセットの再読み込みで境界周波数だけを変えても、ほかのエフェクトの遅延音や残響は途切れません。
+帯域数、フィルターの傾き、対象チャンネル、入出力バスなども変える場合は、必要に応じて処理経路を組み直します。
 
 ## Just Intonation
 
@@ -13,7 +36,7 @@ Just Intonationは、和音を構成する音の周波数比を単純な整数�
 伸ばした和音で音のうなりがどう変わるか、オンとオフを切り替えて聴き比べてください。
 EffeTuneで曲の主音を`Key`、長調か短調かを`Mode`に指定してプリセットを保存します。
 ハ長調なら`C`と`Major`、イ短調なら`A`と`Minor`を選びます。初期設定はハ長調です。
-[EffeTuneの設定方法](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/i18n/ja/plugins/modulation.md#just-intonation)
+[EffeTuneの設定方法](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/i18n/ja/plugins/modulation.md#just-intonation)
 
 DSPのサンプリング周波数を48 kHzまたは96 kHzにします。対象チャンネルは既定のStereoか、3・4チャンネルなどのペアを選びます。
 モノラルで使うときは既定のままにしてください。処理による遅延は48 kHzで5,963フレーム、96 kHzで11,956フレームです。
@@ -23,19 +46,19 @@ DSPのサンプリング周波数を48 kHzまたは96 kHzにします。対象�
 Automaticで対応範囲を外れると、Just Intonationだけを省いて再生を続けます。対応する周波数に戻ると補正が再開します。
 チャンネルの警告が出たら、All、Left、Right、単一のチャンネル番号を指定していないか確認してください。
 処理を省いた項目は「無視」と表示され、遅延も加算されません。
-[対応する周波数とチャンネル](https://github.com/Frieve-A/effetune/blob/v2.21.0/plugins/modulation/just_intonation.js#L14-L25)
+[対応する周波数とチャンネル](https://github.com/Frieve-A/effetune/blob/v2.22.0/plugins/modulation/just_intonation.js#L14-L25)
 
 ## MD Simulator
 
-[MD Simulator](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/i18n/ja/plugins/lofi.md#md-simulator)は、
+[MD Simulator](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/i18n/ja/plugins/lofi.md#md-simulator)は、
 録音モードによって処理時間が変わります。48 kHzでの遅延はSPで3,026フレーム、LP2とLP4で3,154フレームです。
 再生中にモードを切り替えると、PipeTuneは並列に処理する音のタイミングを合わせ、PipeWireに新しい遅延を通知します。
 `pipetune --status`の`dspLatencyFrames`で、プリセット全体の遅延をDSPのフレーム数で確認できます。
 
 ## VST 3とAudio Unitを含むプリセット
 
-[VST 3](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/i18n/ja/vst3.md)と
-[Audio Unit](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/i18n/ja/au.md)は、EffeTuneで外部のエフェクトや楽器を使うための仕組みです。
+[VST 3](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/i18n/ja/vst3.md)と
+[Audio Unit](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/i18n/ja/au.md)は、EffeTuneで外部のエフェクトや楽器を使うための仕組みです。
 PipeTuneは外部プラグインを実行しません。有効な項目は「無視」と表示して警告し、前後の対応エフェクトを順番に処理します。
 外部音源の楽器が鳴らす音や、外部エフェクトによる音の変化は再現されません。
 
@@ -303,10 +326,15 @@ SoundFont Note Playerの音符検出方式はEffeTune 2.17.0の設定画面に�
 `Classic`より約140 ms遅延が増えます。この遅延は他の音声経路との自動補償に含まれます。
 検出方式を切り替えるだけなら、準備済み音源の再読込は不要です。
 設定項目は[EffeTune 2.17.0のSoundFont Note Player](https://github.com/Frieve-A/effetune/blob/v2.17.0/plugins/others/sfz_note_player.js)を参照してください。
-バンク予算は既定256 MiBで、設定画面から64 / 128 / 256 / 512 / 1024 MiBを選べます。
-直接実行では`--sfz-max-size MIB`、daemon設定では`PIPETUNE_SFZ_MAX_SIZE_MIB`を使います。
+
+PipeTuneのバンク予算はSFZ音源ごとのメモリ使用量の上限です。既定値は256 MiBです。
+設定画面では64、128、256、512、1,024 MiBを選べます。
+直接実行では`--sfz-max-size MIB`、デーモンの設定では`PIPETUNE_SFZ_MAX_SIZE_MIB`を使います。
+上限を引き上げても、起動時にその容量分のメモリを確保することはありません。
+SoundFont Note Playerが有効で音源が未指定のときは、プレーヤー自体の動作に必要な領域だけを使います。
+
 バンク予算の対象は音源データと再生準備用の領域です。必要量は処理レートやチャンネル数によって変わります。
-全レイヤーと元ファイルの容量を確認し、予算を超える音源は読込エラーになります。
+全レイヤーと元ファイルの容量を確認し、上限を超える音源は読み込みエラーになります。
 容量不足によるレイヤーの自動削減は行いません。この扱いは
 [EffeTune 2.17.0の容量検証](https://github.com/Frieve-A/effetune/blob/v2.17.0/js/sfz/service.js)に合わせています。
 除外領域、使用可能な部分音源での欠損サンプル、範囲外のエンベロープ時間の補正は
@@ -347,11 +375,7 @@ Crosstalk Cancellationは従来どおり、不正測定のノードを警告付�
 
 FIR Crossover、5Band FIR PEQ、Group Delay EQ、Group Delay PEQに対応しています。
 PipeTuneは、プリセットのパラメータと現在のサンプリング周波数から、これらのDSPに
-必要な畳み込み係数を再生成します。FIR CrossoverはプリセットのCh指定に従います。
-処理対象が2chなら音声を加工せず、追加遅延もありません。4〜16の偶数chなら、
-入力のステレオペアを周波数帯域に分割します。多チャンネルのバスで分割するには
-Allを選択してください。既定のステレオペアや別のステレオペアを選択した場合は、
-バスの幅にかかわらず無加工で通過します。単一chや奇数chの指定では警告付きで除外します。
+必要な畳み込み係数を再生成します。[FIR Crossover](#fir-crossover)の処理は対象チャンネルによって変わります。
 
 Level Meter、Note Spectrogram、Pitch Meter、Oscilloscope、Spectrogram、Spectrum Analyzer、
 Stereo Meter、Chroma Spiral、Analog Meterの9種類は警告なしで無視します。有効DSP数や遅延には含めず、バス間の転送も

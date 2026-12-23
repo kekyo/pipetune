@@ -54,7 +54,7 @@ not supported by this MVP.
 
 - Loads canonical and legacy EffeTune preset JSON from files whose extension is
   exactly `.effetune_preset`.
-- Builds all 118 kernels in the pinned EffeTune 2.21.0 native registry and supports routing through 16 planar channels.
+- Builds all 118 kernels in the pinned EffeTune 2.22.0 native registry and supports routing through 16 planar channels.
   Effects with no channel selection process the sole channel in mono mode or the first two channels otherwise.
 - Applies [Just Intonation](../docs/en/details.md#just-intonation) at 48 and 96 kHz, and updates delay compensation
   when you change MD Simulator recording modes during playback.
@@ -155,7 +155,7 @@ cd PipeTune
 git submodule update --init --recursive
 ```
 
-`deps/effetune` follows the official application tag v2.21.0.
+`deps/effetune` follows the official application tag v2.22.0.
 `deps/yyjson` is pinned to yyjson 0.12.0.
 `deps/cardio` supplies asynchronous native file operations.
 

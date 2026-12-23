@@ -535,6 +535,104 @@ static bool testMixedRemoteEdits(const std::filesystem::path &directory) {
                "an external plug-in must not force an engine replacement on a mode edit");
 }
 
+static bool testChannelDividerEdits(const std::filesystem::path &directory) {
+  const auto path = directory / "divider.effetune_preset";
+  const auto options = pipetune::PipelineBuildOptions{96000, 8, 128, true};
+  const auto backend = pipetune::loadDspBackend(pipetune::DspBackendKind::scalar);
+  if (!check(backend.backend != nullptr, backend.error)) return false;
+  // Match EffeTune's queued frequency change, then repeat with audio pending upstream.
+  for (const std::string_view source : {"delay", "reverb", "quiet"}) {
+    const auto prefix = source == "delay" ?
+        R"({"nm":"Delay","ds":20,"mx":100,"fb":0,"dp":0,"hd":20000,"ld":20},)" :
+        source == "reverb" ? R"({"nm":"FDN Reverb","rt":2,"dm":0,"wm":100,"md":0},)" : "";
+    std::ofstream(path) << '[' << prefix <<
+        R"({"nm":"Channel Divider","ch":"A","bc":4,"f1":1000,"s1":-24,"f2":4000,"f3":12000}])";
+    auto loaded = pipetune::loadDspPipeline(path, options, backend.backend);
+    if (!check(loaded.pipeline && loaded.pipeline->outputChannelCount() == 8, "load four stereo bands")) return false;
+    auto slot = pipetune::DspPipelineSlot(std::move(loaded.pipeline));
+    const auto generation = slot.activeGeneration();
+    auto editor = pipetune::RemoteEditor{
+        [&] { return pipetune::RemotePipelineSnapshot{slot.recipe(), false}; },
+        [&](std::shared_ptr<const std::string> recipe, std::optional<bool>, cardio::cancellation cancel)
+            -> cardio::promise<std::string> {
+          if (!slot.updateParameters(recipe)) {
+            auto fresh = std::move(co_await pipetune::DspPipeline::buildFromRecipe(
+                recipe, options, backend.backend, {}, cancel));
+            if (!fresh.pipeline) co_return fresh.error;
+            slot.replace(std::move(fresh.pipeline));
+          }
+          co_return std::string{};
+        }};
+    const auto change = [&](std::string_view parameters) {
+      const auto message = std::string(R"({"seq":1,"op":"params","index":)") + (source == "quiet" ? "0" : "1") +
+          R"(,"params":{)" + std::string(parameters) + "}}";
+      const auto reply = pipetune::runPreparation<pipetune::RemoteReply>([&] { return editor.request(message, {}); });
+      return reply.ack.find(R"("ok":true)") != std::string::npos;
+    };
+    auto peak = 0.0F;
+    auto peakFrame = 0u;
+    for (auto start = 0u; start < 16384; start += 128) {
+      if (start == 8192 && !check(change(R"("f1":50)"), "first divider change")) return false;
+      if (start == 8320 && !check(change(R"("f1":200)"), "queued divider change")) return false;
+      auto pcm = std::array<float, 8 * 128>{};
+      if (source == "quiet" && start < 8192) {
+        for (auto i = 0u; i < 128; ++i)
+          pcm[i] = pcm[128 + i] = static_cast<float>(1e-6 * std::sin(2 * std::numbers::pi * (start + i + 25) / 96));
+      } else if ((source == "delay" && start == 8064) || (source == "reverb" && start == 0)) {
+        pcm[0] = pcm[128] = 1;
+      }
+      if (slot.process(pcm, 8, 128, start / 96000.0) != pipetune::ProcessStatus::ok) return false;
+      if (start < 8192) continue;
+      for (auto i = 0u; i < pcm.size(); ++i) {
+        if (!std::isfinite(pcm[i])) return false;
+        if (std::abs(pcm[i]) > peak) {
+          peak = std::abs(pcm[i]);
+          peakFrame = start + i % 128;
+        }
+      }
+    }
+    if (source == "delay") {
+      if (!check(peak > 0.1F && peakFrame >= 9984 && peakFrame < 10112,
+                 "the pending 20 ms delay must arrive after both frequency changes")) return false;
+    } else if (source == "reverb") {
+      if (!check(peak > 1e-5F, "the pre-edit reverb tail must keep sounding")) return false;
+    } else {
+      if (!check(peak < 1e-5F, "a quiet signal must stay quiet during queued divider changes")) return false;
+      const auto accepted = slot.recipe();
+      if (!check(!change(R"("f1":1)") && slot.recipe() == accepted, "reject an invalid frequency")) return false;
+      // A 500 Hz tone must move from the second band to the first on file reload.
+      for (auto pass = 0u; pass < 2; ++pass) {
+        if (pass) {
+          std::ofstream(path) << R"([{"nm":"Channel Divider","ch":"A","bc":4,"f1":1500,"s1":-24,"f2":6000,"f3":15000}])";
+          auto edit = pipetune::DspPipelineEdit(slot);
+          if (!check(pipetune::runPreparation<bool>([&] { return edit.prepare({}, path, {}); }) &&
+                     edit.commit(slot, {}, {}), "reload several frequencies without replacing the pipeline")) return false;
+        }
+        auto energy = std::array<double, 2>{};
+        for (auto start = 0u; start < 8192; start += 128) {
+          auto pcm = std::array<float, 8 * 128>{};
+          for (auto i = 0u; i < 128; ++i)
+            pcm[i] = static_cast<float>(0.1 * std::sin(2 * std::numbers::pi * (start + i) / 192));
+          if (slot.process(pcm, 8, 128, (16384 + pass * 8192 + start) / 96000.0) != pipetune::ProcessStatus::ok)
+            return false;
+          if (start < 4096) continue;
+          for (auto band = 0u; band < 2; ++band) {
+            for (auto i = 0u; i < 128; ++i) energy[band] += std::pow(pcm[band * 256 + i], 2);
+          }
+        }
+        if (!check(energy[1 - pass] > 100 * energy[pass], "500 Hz must follow the edited cutoff")) return false;
+      }
+      if (!check(change(R"("f2":5000,"f3":13000)") && slot.activeGeneration() == generation,
+                 "editing several cutoffs must keep the current pipeline") ||
+          !check(change(R"("s2":-48,"f2":4500)") && slot.activeGeneration() != generation,
+                 "changing a slope must use the normal replacement path") ||
+          !check(change(R"("bc":3,"f1":800)") && slot.outputChannelCount() == 6,
+                 "a combined frequency and band-count edit must resize the output")) return false;
+    }
+  }
+  return true;
+}
+
 static bool testLiveLatencyChanges(const std::filesystem::path &directory) {
   const auto path = directory / "retime.effetune_preset";
   const auto recipe = [](std::string_view mode) {
@@ -1213,7 +1311,8 @@ int main() {
   const auto dcOffset = writeDcOffsetPreset(directory);
   const auto delay = writeDelayPreset(directory);
   const auto tubeSimulator = writeTubeSimulatorPreset(directory);
-  const auto passed = testMixedRemoteEdits(directory) && testLiveLatencyChanges(directory) && testRouteEdits(directory) &&
+  const auto passed = testMixedRemoteEdits(directory) && testChannelDividerEdits(directory) &&
+                      testLiveLatencyChanges(directory) && testRouteEdits(directory) &&
                       testEditPreservesReverbTail(directory) && testMatrixResetRoutes(directory) && testMatrixIdleResume(directory) &&
                       testMeasurementIdlePolicy(directory) && testBassManagementIdlePolicy(directory) && testAttackBassIdlePolicy(directory) && testTvIdlePolicy(directory) && testReplacementChangesPcm(positive, negative) &&
                       testBypassDoesNotReportDspWork() &&

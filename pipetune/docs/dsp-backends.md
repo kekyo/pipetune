@@ -27,14 +27,14 @@ This separation preserves one known compatibility path while allowing
 PipeTune to select the highest usable optimized implementation or a
 user-pinned tier. One pipeline always uses exactly one implementation.
 
-Each private backend compiles the production C++ sources from EffeTune 2.21.0's
-[`effetune_dsp_core` target](https://github.com/Frieve-A/effetune/blob/v2.21.0/dsp/CMakeLists.txt),
+Each private backend compiles the production C++ sources from EffeTune 2.22.0's
+[`effetune_dsp_core` target](https://github.com/Frieve-A/effetune/blob/v2.22.0/dsp/CMakeLists.txt),
 including the graph core, `spectrum_tap.cpp`, and the engine's generated graph-capacity contract.
 It inherits the target's include directories, per-source compile options and object dependencies.
 PipeTune selects the CPU variant and hosts the routed pipeline through the C API, including
 `et_pipeline_latency`. Graph v1 is not exposed as a preset format or control API.
 
-EffeTune's [native audio host](https://github.com/Frieve-A/effetune/blob/v2.21.0/native/audio-engine/host/session.cpp)
+EffeTune's [native audio host](https://github.com/Frieve-A/effetune/blob/v2.22.0/native/audio-engine/host/session.cpp)
 creates and owns its own C++ engine. PipeTune keeps one engine in the selected backend
 and handles PipeWire routing, power management and bypass itself.
 
@@ -45,8 +45,8 @@ is edited, and no generated patch or private Engine access is needed.
 The legacy WASM32 `et_instance_asset_begin` is not exported by PipeTune's loader.
 SFZ admission queries `et_sample_player_preparation_bytes` on the selected
 native backend using the actual rate, channel count, maximum block length,
-and a minimum physical BPM of zero. See the [native host contract](https://github.com/Frieve-A/effetune/blob/v2.21.0/dsp/README.md#native-midi-sample-player-hosts)
-and [public declarations](https://github.com/Frieve-A/effetune/blob/v2.21.0/dsp/include/effetune/abi.h).
+and a minimum physical BPM of zero. See the [native host contract](https://github.com/Frieve-A/effetune/blob/v2.22.0/dsp/README.md#native-midi-sample-player-hosts)
+and [public declarations](https://github.com/Frieve-A/effetune/blob/v2.22.0/dsp/include/effetune/abi.h).
 
 Debug shared backends and their PFFFT libraries use `-Og` to reduce processing
 overhead while preserving debugging support. Debug symbols, `ET_DEBUG_BUILD` allocation
@@ -181,12 +181,12 @@ and validates:
 - each kernel's parameter-byte capacity; and
 - every external-asset capacity.
 
-The pinned EffeTune 2.21.0 contract contains 118 kernels. The loader checks the full catalog as
+EffeTune 2.22.0 ships DSP 1.22.0 with 118 kernels. The loader checks the full catalog as
 well as ABI version 1. Just Intonation accepts two floats for the key and mode
-(`0xa30f649b`). Its [native validation slot](https://github.com/Frieve-A/effetune/blob/v2.21.0/dsp/plugins/modulation/just_intonation/kernel.cpp#L109-L115)
+(`0xa30f649b`). Its [native validation slot](https://github.com/Frieve-A/effetune/blob/v2.22.0/dsp/plugins/modulation/just_intonation/kernel.cpp#L109-L115)
 has a 16 MiB capacity at index 0. The loader verifies this capacity on every backend.
 Playback needs no file for that slot. Only assets in the
-[parameter definitions](https://github.com/Frieve-A/effetune/blob/v2.21.0/dsp/plugins/modulation/just_intonation/params.json)
+[parameter definitions](https://github.com/Frieve-A/effetune/blob/v2.22.0/dsp/plugins/modulation/just_intonation/params.json)
 contribute to the external asset requirement.
 
 Headphone EQ has two float parameters (hash `0xaf58b189`) and Distortion Correction has four
@@ -203,8 +203,8 @@ Rhythm Analyzer accepts four floats with hash `0xf854c585`, including `dm`
 packers follow upstream coercion for omitted, valid, and invalid values.
 Note Spectrogram remains excluded from preset execution even with `ck=true`.
 `et_instance_stream_boundary` is marked app-internal upstream and is not part of
-PipeTune's loader API. These contracts follow the [upstream metadata](https://github.com/Frieve-A/effetune/blob/v2.21.0/dsp/bindings/generated/effects-v1.private.json)
-and [ABI declarations](https://github.com/Frieve-A/effetune/blob/v2.21.0/dsp/include/effetune/abi.h).
+PipeTune's loader API. These contracts follow the [upstream metadata](https://github.com/Frieve-A/effetune/blob/v2.22.0/dsp/bindings/generated/effects-v1.private.json)
+and [ABI declarations](https://github.com/Frieve-A/effetune/blob/v2.22.0/dsp/include/effetune/abi.h).
 
 SoundFont Player has 15 floats with hash `0x98b0761b` and defaults to 256 voices.
 Its tuning system (`tu`, 0–2) and key (`tk`, 0–23) default to equal temperament and C major.
@@ -214,7 +214,7 @@ Note Player supports SFZ only; SF2/SF3 loading remains outside this integration.
 
 Live Audio Send and Receive each have zero floats and hash `0x811c9dc5`. PipeTune reports their
 host-managed network transport as unavailable and processes local audio through the remaining effects.
-[Upstream control plugins](https://github.com/Frieve-A/effetune/blob/v2.21.0/docs/plugins/control.md)
+[Upstream control plugins](https://github.com/Frieve-A/effetune/blob/v2.22.0/docs/plugins/control.md)
 
 This count includes nine visualization-only analyzers excluded from preset
 execution and does not mean every registered effect is available without
@@ -228,7 +228,7 @@ Tonal Balance EQ, Rhythm Analyzer, Analog Meter, TV Audio Simulator,
 Attack Tonal Balance, Adaptive Prediction, SoundFont Note Player, SoundFont Player,
 Note Spectrogram, Vinyl Simulator, Tube Simulator, and Distortion Correction
 use the same source-specific `-ffp-contract=off` policy
-as the [upstream native build](https://github.com/Frieve-A/effetune/blob/v2.21.0/dsp/CMakeLists.txt).
+as the [upstream native build](https://github.com/Frieve-A/effetune/blob/v2.22.0/dsp/CMakeLists.txt).
 Artifact tests load every CPU-applicable private backend and compare all seven
 Spatial Mapper and six TV Audio Simulator golden cases, including their input
 stimuli and parameter events. Spatial Mapper's goldens originate from the
