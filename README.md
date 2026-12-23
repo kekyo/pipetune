@@ -777,6 +777,13 @@ See [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html).
 
 ## History
 
+- 2.23.0
+  - Updated the DSP engine to EffeTune 2.23.0. [Mode Swap](./docs/en/details.md#mode-swap) switches between major and minor while preserving the tonic. [Swing](./docs/en/details.md#swing) adjusts the timing of notes between beats without changing their pitch.
+  - [Room Tuning Reverb](./docs/en/details.md#room-tuning-reverb) recreates the sound of a room designed in EffeTune. The playback PC needs both the preset and the room's saved impulse response.
+  - [Speaker Virtualizer](./docs/en/details.md#speaker-virtualizer) uses the included measurements to recreate the sound of stereo speakers over headphones.
+  - You can now save and reload presets in the [remote editor](#editing-dsp-from-another-device-experimental). PipeTune stores your edits separately, leaving the original EffeTune presets unchanged.
+  - [Just Intonation](./docs/en/details.md#just-intonation) now detects the key automatically by default. [MultiChannel Panel](./docs/en/details.md#multichannel-panel) lets you invert polarity independently on up to 16 channels.
+  - [Cassette Artifacts](./docs/en/details.md#adaptive-prediction-and-cassette-artifacts) now supports Wow/Flutter up to 3%. Tube Simulator now applies your settings immediately after a reset.
 - 2.22.0
   - Updated the DSP engine to EffeTune 2.22.0. [FIR Crossover](./docs/en/details.md#fir-crossover) now supports filters with 512, 1,024, 2,048, or 4,096 taps for lower latency in Linear Phase mode.
   - Changing only the crossover frequencies in [Channel Divider](./docs/en/details.md#channel-divider) now preserves echoes and reverb tails in other effects, whether you edit remotely or reload a preset. Fixed a volume spike that could occur during rapid frequency changes.
