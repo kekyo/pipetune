@@ -17,6 +17,14 @@
 
 namespace pipetune {
 
+/**
+ * Creates any missing directories using the current cardio GIO dispatcher.
+ * @param path Directory required by the caller.
+ * @return Completion once the directory exists.
+ * @throws std::runtime_error The path cannot be created as a directory.
+ */
+cardio::promise<void> ensureDirectory(const std::filesystem::path &path);
+
 /** Rejects a source whose complete file size exceeds the admitted byte budget. */
 class AssetFileSizeError final : public std::runtime_error {
 public:

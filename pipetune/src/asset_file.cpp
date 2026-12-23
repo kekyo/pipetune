@@ -25,6 +25,28 @@ std::filesystem::path remoteEditorDirectory() {
 template <typename T>
 using GioObject = std::unique_ptr<T, decltype(&g_object_unref)>;
 
+cardio::promise<void> ensureDirectory(const std::filesystem::path &path) {
+  if (path.empty() || path == path.root_path()) co_return;
+  const auto file = GioObject<GFile>(g_file_new_for_path(path.c_str()), g_object_unref);
+  auto existing = GioObject<GFileInfo>(nullptr, g_object_unref);
+  try { existing.reset(co_await cardio::gio::query_info(file.get(), "standard::type", G_FILE_QUERY_INFO_NONE)); }
+  catch (const std::exception &) {}
+  if (existing) {
+    if (g_file_info_get_file_type(existing.get()) != G_FILE_TYPE_DIRECTORY)
+      throw std::runtime_error("path is not a directory");
+    co_return;
+  }
+  co_await ensureDirectory(path.parent_path());
+  auto failure = std::exception_ptr{};
+  try { co_await cardio::gio::make_directory(file.get()); }
+  catch (...) { failure = std::current_exception(); }
+  if (failure) {
+    const auto current = GioObject<GFileInfo>(
+        co_await cardio::gio::query_info(file.get(), "standard::type", G_FILE_QUERY_INFO_NONE), g_object_unref);
+    if (g_file_info_get_file_type(current.get()) != G_FILE_TYPE_DIRECTORY) std::rethrow_exception(failure);
+  }
+}
+
 static constexpr auto snapshotAttributes =
     "standard::type,standard::size,standard::is-symlink,etag::value";
 

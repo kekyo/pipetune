@@ -853,7 +853,8 @@ if(BUILD_TESTING)
   add_test(NAME pipetune_remote_control
     COMMAND ${PIPETUNE_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/pipewire-pipeline.mjs
       ${PIPETUNE_PIPEWIRE_EXECUTABLE} ${PIPETUNE_WIREPLUMBER_EXECUTABLE} ${PIPETUNE_NODE_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/test/remote-control.mjs $<TARGET_FILE:pipetune>)
+      ${CMAKE_CURRENT_SOURCE_DIR}/test/remote-control.mjs $<TARGET_FILE:pipetune>
+      $<TARGET_FILE:pipetune_asset_pipeline_driver>)
   find_program(PIPETUNE_PW_CAT_EXECUTABLE pw-cat REQUIRED)
   add_test(
     NAME pipetune_pipewire_pipeline_tests

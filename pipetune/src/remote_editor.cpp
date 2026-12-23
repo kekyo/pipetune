@@ -78,7 +78,7 @@ static std::string state(const RemoteEditor &editor, const std::string &seq, boo
       ",\"masterBypass\":" + (editor.previous.bypass ? "true" : "false") +
       ",\"app\":" + quote(version()) + ",\"pipeline\":" + editor.chain;
   if (hello) {
-    result += ",\"appName\":\"PipeTune\",\"features\":[],\"effects\":[\"Section\"";
+    result += ",\"appName\":\"PipeTune\",\"features\":[\"savePreset\"],\"effects\":[\"Section\"";
     for (const auto &def : generatedDspCatalog())
       if (acceptsRemoteEffect(def.displayName) && def.displayName != "Section") result += "," + quote(def.displayName);
     result += "]";
@@ -99,16 +99,86 @@ std::string RemoteEditor::refresh() {
   return lastState;
 }
 
-static cardio::promise<std::map<std::string, std::string>> availablePresets(cardio::cancellation cancellation) {
+using PresetMap = std::map<std::string, std::string>;
+static constexpr auto kPresetBytes = 8u * 1024u * 1024u;
+
+static std::filesystem::path remotePresetPath() {
+  return std::filesystem::path(g_get_user_config_dir()) / "pipetune" / "remote-presets.json";
+}
+
+static std::string presetName(std::string_view name) {
+  const auto first = name.find_first_not_of(" \t\r\n");
+  if (first == name.npos) throw std::invalid_argument("empty preset name");
+  name = name.substr(first, name.find_last_not_of(" \t\r\n") - first + 1);
+  // The remote protocol counts JavaScript UTF-16 code units.
+  auto units = 0u;
+  for (const unsigned char byte : name) {
+    if (byte < 0x20) throw std::invalid_argument("invalid preset name");
+    if ((byte & 0xc0u) != 0x80u) units += byte >= 0xf0u ? 2u : 1u;
+  }
+  if (units > 256 || name == "__proto__" || name == "constructor" || name == "prototype")
+    throw std::invalid_argument("invalid preset name");
+  return std::string(name);
+}
+
+static cardio::promise<PresetMap> savedPresets(cardio::cancellation cancellation) {
+  auto presets = PresetMap{};
+  const auto path = remotePresetPath();
+  auto bytes = std::vector<std::uint8_t>{};
+  try {
+    bytes = std::move(co_await readAssetFile(path, kPresetBytes, cancellation));
+  } catch (const cardio::gio::gio_error &error) {
+    if (error.domain() != G_IO_ERROR || error.code() != G_IO_ERROR_NOT_FOUND) throw;
+    co_return presets;
+  }
+  const auto doc = parse(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
+  auto *root = yyjson_doc_get_root(doc.get());
+  if (!yyjson_is_obj(root)) throw std::runtime_error("invalid remote preset library");
+  auto it = yyjson_obj_iter_with(root);
+  while (auto *key = yyjson_obj_iter_next(&it)) {
+    const auto name = presetName({yyjson_get_str(key), yyjson_get_len(key)});
+    auto *pipeline = yyjson_obj_get(yyjson_obj_iter_get_val(key), "plugins");
+    validateChain(pipeline);
+    if (!presets.emplace(name, encoded(yyjson_val_write(pipeline, 0, nullptr))).second)
+      throw std::runtime_error("duplicate remote preset");
+  }
+  co_return presets;
+}
+
+static cardio::promise<void> savePreset(yyjson_val *request, cardio::cancellation cancellation) {
+  const auto name = presetName(stringField(request, "name"));
+  auto *pipeline = yyjson_obj_get(request, "pipeline");
+  validateChain(pipeline);
+  // Keep remote edits separate from EffeTune's library. A name is only ever a JSON key.
+  static cardio::primitives::mutex writers;
+  const auto lock = std::move(co_await writers.lock(cancellation));
+  auto presets = std::move(co_await savedPresets(cancellation));
+  presets.insert_or_assign(name, encoded(yyjson_val_write(pipeline, 0, nullptr)));
+  auto contents = std::string{"{"};
+  for (const auto &[key, plugins] : presets) {
+    if (contents.size() > 1) contents += ",";
+    contents += quote(key) + ":{\"plugins\":" + plugins + "}";
+  }
+  contents += "}";
+  if (contents.size() > kPresetBytes) throw std::length_error("remote preset library is full");
+  const auto path = remotePresetPath();
+  co_await ensureDirectory(path.parent_path());
+  const auto file = std::unique_ptr<GFile, decltype(&g_object_unref)>(g_file_new_for_path(path.c_str()), g_object_unref);
+  cancellation.throw_if_cancellation_requested();
+  co_await cardio::gio::replace_contents(file.get(), std::as_bytes(std::span(contents)), nullptr, false,
+      static_cast<GFileCreateFlags>(G_FILE_CREATE_PRIVATE | G_FILE_CREATE_REPLACE_DESTINATION));
+}
+
+static cardio::promise<PresetMap> availablePresets(cardio::cancellation cancellation) {
   const auto user = pipetune_gtk::resolveEffeTuneUserPresetPath(g_get_user_config_dir(), g_get_home_dir());
   const auto catalog = pipetune_gtk::loadEffeTunePresetCatalog(remoteEditorDirectory() / "presets", user.path);
-  auto presets = std::map<std::string, std::string>{};
+  auto presets = PresetMap{};
   for (const auto &item : catalog.choices) {
     cancellation.throw_if_cancellation_requested();
     try {
       auto contents = item.serializedPreset;
       if (item.source == pipetune_gtk::PresetSource::standard) {
-        const auto bytes = std::move(co_await readAssetFile(item.path, 8 * 1024 * 1024, cancellation));
+        const auto bytes = std::move(co_await readAssetFile(item.path, kPresetBytes, cancellation));
         contents.assign(bytes.begin(), bytes.end());
       }
       auto pipeline = remotePipeline(contents);
@@ -118,7 +188,9 @@ static cardio::promise<std::map<std::string, std::string>> availablePresets(card
     } catch (const cardio::canceled_exception &) { throw; }
     catch (const std::exception &) { continue; }
   }
-  co_return presets;
+  auto saved = std::move(co_await savedPresets(cancellation));
+  saved.merge(presets);
+  co_return saved;
 }
 
 cardio::promise<RemoteReply> RemoteEditor::request(std::string message, cardio::cancellation cancellation) {
@@ -160,6 +232,8 @@ cardio::promise<RemoteReply> RemoteEditor::request(std::string message, cardio::
       const auto error = std::move(co_await apply(std::move(recipe), bypass, cancellation));
       if (!error.empty()) throw std::invalid_argument(error);
       refresh();
+    } else if (op == "savePreset") {
+      co_await savePreset(root, cancellation);
     } else if (op == "listPresets" || op == "getPreset") {
       const auto presets = std::move(co_await availablePresets(cancellation));
       if (op == "listPresets") {
