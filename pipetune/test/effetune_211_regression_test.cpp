@@ -133,7 +133,7 @@ static bool testTimeAlignment(const std::filesystem::path &path) {
           if (repeat != 0u && loaded.pipeline->reset() != pipetune::ProcessStatus::ok) return false;
           for (auto start = 0u; start < delay + 1024u;) {
             const auto count = std::min(repeat == 0u ? 257u : 63u, delay + 1024u - start);
-            auto audio = std::vector<float>(width * count, 0.0F);
+            auto audio = std::vector<float>(std::size_t{width} * count, 0.0F);
             if (start <= 17u && start + count > 17u)
               for (auto ch = 0u; ch < width; ++ch) audio[ch * count + 17u - start] = 0.05F * (ch + 1u);
             if (loaded.pipeline->process(audio, width, count, start / double(rate)) != pipetune::ProcessStatus::ok) return false;

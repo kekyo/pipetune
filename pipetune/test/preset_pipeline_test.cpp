@@ -1023,7 +1023,7 @@ static bool testSpatialMapper(const std::filesystem::path &directory) {
       const auto frames = testCase.latency + 4099u;
       for (auto start = 0u; start < frames;) {
         const auto count = std::min(257u, frames - start);
-        auto samples = std::vector<float>(testCase.channels * count);
+        auto samples = std::vector<float>(std::size_t{testCase.channels} * count);
         for (auto ch = 0u; ch < testCase.channels; ++ch)
           for (auto i = 0u; i < count; ++i)
             samples[ch * count + i] = start + i == 173u ? (ch + 1u) * 0.01F : 0.0F;

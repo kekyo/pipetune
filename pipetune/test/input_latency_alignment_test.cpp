@@ -86,7 +86,7 @@ static bool testInputAlignment(const std::filesystem::path &path) {
         if (repeat != 0u && loaded.pipeline->reset() != pipetune::ProcessStatus::ok) return false;
         for (auto start = 0u; start < latency + 1024u;) {
           const auto count = std::min(repeat == 0u ? 257u : 63u, latency + 1024u - start);
-          auto audio = std::vector<float>(test.width * count, 0.0F);
+          auto audio = std::vector<float>(std::size_t{test.width} * count, 0.0F);
           if (start <= 173u && start + count > 173u)
             for (auto ch = 0u; ch < test.width; ++ch) audio[ch * count + 173u - start] = (ch + 1u) * 0.05F;
           if (loaded.pipeline->process(audio, test.width, count, start / 48000.0) != pipetune::ProcessStatus::ok) return false;

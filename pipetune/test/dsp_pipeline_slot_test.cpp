@@ -122,13 +122,13 @@ static bool testMatrixResetRoutes(const std::filesystem::path &directory) {
         !check(loaded.warnings.empty() && loaded.pipeline->activePluginCount() == 1,
             "Matrix route scenario must prepare one active plugin")) return false;
     const auto render = [&](std::uint32_t frames, double time) {
-      auto samples = std::vector<float>(channels * frames);
-      for (auto channel = 0u; channel < channels; ++channel)
+      auto samples = std::vector<float>(std::size_t{channels} * frames);
+      for (auto channel = std::size_t{0}; channel < channels; ++channel)
         std::fill_n(samples.begin() + channel * frames, frames,
             (channel + 1.0F) / 64.0F);
       if (!check(loaded.pipeline->process(samples, channels, frames, time) ==
               pipetune::ProcessStatus::ok, "Matrix processing failed")) return false;
-      for (auto channel = 0u; channel < channels; ++channel)
+      for (auto channel = std::size_t{0}; channel < channels; ++channel)
         for (auto frame = 0u; frame < frames; ++frame)
           if (!check(approximately(samples[channel * frames + frame],
                   scenario.expected[channel]), "Matrix routing PCM differs")) return false;

@@ -632,8 +632,8 @@ static std::vector<float> seededNoiseInput(std::uint32_t frameCount,
 static std::vector<float> goldenInput(const GoldenCase &testCase) {
   if (testCase.stimulus == "noise")
     return seededNoiseInput(testCase.frameCount, testCase.channelCount, testCase.seed);
-  auto audio = std::vector<float>(testCase.frameCount * testCase.channelCount, 0.0F);
-  for (auto ch = 0u; ch < testCase.channelCount; ++ch) {
+  auto audio = std::vector<float>(std::size_t{testCase.frameCount} * testCase.channelCount, 0.0F);
+  for (auto ch = std::size_t{0}; ch < testCase.channelCount; ++ch) {
     for (auto frame = 0u; frame < testCase.frameCount; ++frame) {
       auto value = 0.0;
       if (testCase.stimulus == "imp") {
@@ -674,7 +674,7 @@ static bool activateGoldenAsset(const BackendApi &api, et_engine engine, et_inst
     std::span<const std::uint8_t> bytes, std::uint32_t slot, std::uint32_t format) {
   if (api.instanceAssetCopy(engine, instance, slot, &info, bytes.data(), bytes.size(), format) != ET_OK) return false;
   const auto frames = std::max(32u, testCase.blockSize);
-  auto silence = std::vector<float>(testCase.channelCount * frames, 0.0F);
+  auto silence = std::vector<float>(std::size_t{testCase.channelCount} * frames, 0.0F);
   auto assetState = api.instanceAssetState(engine, instance, slot) & 0xffu;
   for (auto calls = 0u; assetState == ET_ASSET_STATE_PREPARING && calls < 100000u; ++calls) {
     std::fill(silence.begin(), silence.end(), 0.0F);
@@ -734,7 +734,7 @@ static bool prepareGoldenAsset(const BackendApi &api, et_engine engine,
       .rate_divider = integer(asset, "rateDivider"), .path_count = integer(asset, "pathCount"),
       .input_count = integer(asset, "inputCount"), .processing_channels = testCase.channelCount,
       .footprint_bytes = 32u * 1024u * 1024u, .byte_size = 0u};
-  auto samples = std::vector<float>(info.channels * info.frames, 0.0F);
+  auto samples = std::vector<float>(std::size_t{info.channels} * info.frames, 0.0F);
   auto state = integer(ir, "seed");
   if (state == 0u) state = 0x49525631u;
   const auto next = [&state]() { state = state * 1664525u + 1013904223u; return state; };
@@ -745,7 +745,7 @@ static bool prepareGoldenAsset(const BackendApi &api, et_engine engine,
   const auto direct = number("directGain", 0.7);
   const auto tail = number("tailGain", 0.45);
   const auto tapCount = static_cast<std::uint32_t>(number("tapCount", 17));
-  for (auto channel = 0u; channel < info.channels; ++channel) {
+  for (auto channel = std::size_t{0}; channel < info.channels; ++channel) {
     const auto gain = 1.0 - channel * 0.12;
     samples[channel * info.frames] = static_cast<float>(direct * gain);
     for (auto tap = 1u; tap < tapCount; ++tap) {

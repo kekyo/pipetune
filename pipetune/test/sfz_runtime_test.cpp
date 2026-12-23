@@ -40,15 +40,17 @@ static std::string withMode(std::string_view parameters, std::string_view mode) 
 static std::vector<float> render(pipetune::DspPipeline &pipeline, std::span<const float> input,
     std::uint32_t channels, std::uint32_t blockFrames) {
   const auto frames = static_cast<std::uint32_t>(input.size() / channels);
-  auto output = std::vector<float>(input.size()), block = std::vector<float>(channels * blockFrames);
-  for (auto offset = 0u; offset < frames; offset += blockFrames) {
+  auto output = std::vector<float>(input.size());
+  auto block = std::vector<float>(std::size_t{channels} * blockFrames);
+  for (auto offset = 0u; offset < frames;) {
     const auto count = std::min(blockFrames, frames - offset);
-    for (auto channel = 0u; channel < channels; ++channel)
+    for (auto channel = std::size_t{0}; channel < channels; ++channel)
       std::copy_n(input.begin() + channel * frames + offset, count, block.begin() + channel * count);
-    require(pipeline.process(std::span(block).first(channels * count), channels, count,
+    require(pipeline.process(std::span(block).first(std::size_t{channels} * count), channels, count,
         offset / static_cast<double>(pipeline.sampleRate())) == pipetune::ProcessStatus::ok, "SFZ partial block failed");
-    for (auto channel = 0u; channel < channels; ++channel)
+    for (auto channel = std::size_t{0}; channel < channels; ++channel)
       std::copy_n(block.begin() + channel * count, count, output.begin() + channel * frames + offset);
+    offset += count;
   }
   require(std::ranges::all_of(output, [](float value) { return std::isfinite(value); }), "SFZ output must remain finite");
   return output;
@@ -250,7 +252,7 @@ static void testPlayback(const std::filesystem::path &directory, const pipetune:
     auto loaded = pipetune::loadDspPipeline(path, {static_cast<float>(scenario.rate), scenario.channels, 257}, backend, context);
     require(loaded.pipeline != nullptr, loaded.error);
     require(loaded.warnings.empty() && loaded.pipeline->activePluginCount() == 1, "SFZ must be active without exclusions");
-    const auto frames = scenario.rate / 2 + 13;
+    const std::size_t frames = scenario.rate / 2 + 13;
     auto input = std::vector<float>(scenario.channels * frames);
     for (auto channel = 0u; channel < scenario.channels; ++channel) {
       if (channel < scenario.first || channel >= scenario.first + scenario.width) {

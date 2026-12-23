@@ -43,13 +43,13 @@ static bool verifyPcm(Process process, std::span<const float> expected,
   auto maximum = 0.0F;
   for (auto start = 0u; start < frames;) {
     const auto count = std::min(blockSize, frames - start);
-    auto block = std::vector<float>(width * count, 0.0F);
-    for (auto ch = 0u; ch < width; ++ch) {
+    auto block = std::vector<float>(std::size_t{width} * count, 0.0F);
+    for (auto ch = std::size_t{0}; ch < width; ++ch) {
       const auto onset = 17u + ch * 3u;
       if (onset >= start && onset < start + count) block[ch * count + onset - start] = (ch + 1u) * 0.05F;
     }
     if (!process(block, count, start / static_cast<double>(rate))) return false;
-    for (auto ch = 0u; ch < width; ++ch) {
+    for (auto ch = std::size_t{0}; ch < width; ++ch) {
       for (auto i = 0u; i < count; ++i) {
         const auto actual = block[ch * count + i];
         const auto reference = expected[ch * frames + start + i];
@@ -102,8 +102,12 @@ static bool verifyNative(const pipetune::DspBackendApi &api, et_engine engine,
 int main(int argc, char **argv) {
   if (argc != 8) return 2;
   const auto rate = std::stof(argv[4]);
-  const auto width = static_cast<unsigned>(std::stoul(argv[5]));
-  const auto frames = static_cast<unsigned>(std::stoul(argv[6]));
+  const auto channelCount = std::stoull(argv[5]);
+  const auto frameCount = std::stoull(argv[6]);
+  if (channelCount > UINT32_MAX || frameCount > UINT32_MAX ||
+      channelCount * frameCount > std::vector<float>{}.max_size()) return 2;
+  const auto width = static_cast<std::uint32_t>(channelCount);
+  const auto frames = static_cast<std::uint32_t>(frameCount);
   const auto footprint = static_cast<unsigned>(std::stoul(argv[7]));
   auto *document = yyjson_read_file(argv[1], 0, nullptr, nullptr);
   if (!document) return 2;
@@ -114,7 +118,7 @@ int main(int argc, char **argv) {
   const auto config = pipetune::decodeBassManagementConfig(packed, width);
   if (!check(packed.error.empty() && config.error.empty(), packed.error + config.error)) return 1;
   const auto expectedIr = readSamples(argv[2], config.lowpassInputs.size() * config.taps);
-  const auto expected = readSamples(argv[3], width * frames);
+  const auto expected = readSamples(argv[3], std::size_t{width} * frames);
   if (expectedIr.empty() || expected.empty()) return 2;
   for (const auto kind : {pipetune::DspBackendKind::scalar, pipetune::DspBackendKind::simd}) {
     const auto backend = pipetune::loadDspBackend(kind);
