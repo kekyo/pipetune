@@ -768,6 +768,9 @@ See [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html).
 
 ## History
 
+- 2.22.0
+  - Updated the DSP engine to EffeTune 2.22.0. [FIR Crossover](./docs/en/details.md#fir-crossover) now supports filters with 512, 1,024, 2,048, or 4,096 taps for lower latency in Linear Phase mode.
+  - Changing only the crossover frequencies in [Channel Divider](./docs/en/details.md#channel-divider) now preserves echoes and reverb tails in other effects, whether you edit remotely or reload a preset. Fixed a volume spike that could occur during rapid frequency changes.
 - 2.21.0
   - Updated the DSP engine to EffeTune 2.21.0. [Just Intonation](./docs/en/details.md#just-intonation) tunes chords toward pure intervals in the key saved in the preset. At DSP sample rates other than 48 or 96 kHz, PipeTune skips this effect and keeps playing.
   - PipeTune now keeps channels in sync when you change the recording mode in [MD Simulator](./docs/en/details.md#md-simulator) or switch Just Intonation on or off during playback.
